@@ -334,8 +334,15 @@ upload_sysupgrade() {
 	if [ "$local_md5" = "$remote_md5" ]; then
 		echo "sysupgrade-stage2 on device is up to date."
 	else
-		remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:$remote_stage2" || \
-			die "Failed to transfer sysupgrade-stage2 utility"
+		if ! remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:$remote_stage2"; then
+			# Kernel 7 overlay (jffs2 upper without RENAME_WHITEOUT/tmpfile)
+			# cannot replace a lower-layer file: stage the new script in
+			# /tmp and bind-mount it over the old one (gone after reboot).
+			echo "Replacing $remote_stage2 failed, bind-mounting a /tmp copy instead."
+			remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:/tmp/sysupgrade-stage2.new" && \
+				remote_run "chmod +x /tmp/sysupgrade-stage2.new && mount --bind /tmp/sysupgrade-stage2.new $remote_stage2" || \
+				die "Failed to transfer sysupgrade-stage2 utility"
+		fi
 	fi
 	remote_run "chmod +x $REMOTE_SCRIPT" || \
 		die "Failed to set execute permissions on sysupgrade utility"

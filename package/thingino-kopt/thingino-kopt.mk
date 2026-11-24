@@ -706,12 +706,12 @@ endef
 endif
 
 ifeq ($(BR2_THINGINO_AUDIO),y)
-ifeq ($(SOC_FAMILY),t33)
-# T33 (PRJ008): the ingenic-sdk has no T33 audio tree; the audio driver is the
-# kernel's own jzsound oss3 (sound/oss3, PRJ008 host + inner codec), built as
-# audio.ko like the vendor stack ships it (insmod audio.ko spk_gpio=-1
-# fragment_time=4). Kernel patch soc/t33/0008 brings the PRJ008 sources to the
-# vendor module's release (H20250929a).
+ifneq ($(filter t32 t33,$(SOC_FAMILY)),)
+# T32 (PRJ007) / T33 (PRJ008): the ingenic-sdk has no audio tree for them; the
+# audio driver is the kernel's own jzsound oss3 (sound/oss3, PRJ00x host + inner
+# codec), built as audio.ko like the vendor stack ships it (insmod audio.ko
+# spk_gpio=-1 fragment_time=4), openimp #99 / #674. Kernel patch soc/t33/0008
+# brings the PRJ008 sources to the vendor module's release (H20250929a).
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO
 	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
 	$(call KCONFIG_SET_OPT,CONFIG_SOUND_OSS3,m)

@@ -1,6 +1,6 @@
 /*
  * xr871d service extensions (included at the end of xr871d.c, one
- * translation unit): status, MCU passthrough, GPIO test, XR871 log /
+ * translation unit): status, wake history, MCU passthrough, GPIO test, XR871 log /
  * MCU event forwarding, XR871 application update. Protocol: see
  * xr871fw/core/bridge_core.h and fw_update.h; everything here is only
  * sent to the bridge firmware (it answered our 0xf1 marker).
@@ -802,6 +802,47 @@ fail:
 	return 1;
 }
 
+/* ---- wake history ----------------------------------------------------- */
+
+static int cmd_wakes(void)
+{
+	const uint8_t *q = rep.p + 4;
+	unsigned n, k;
+	time_t now = time(NULL);
+
+	if (need_bridge())
+		return 1;
+	if (request(0xd6, 0, NULL, 0, EXT_TIMEOUT_MS) || rep.plen < 4) {
+		out("no wake history reply from the XR871 (firmware older than ap31?)");
+		return 1;
+	}
+	n = rep.param;
+	if (4 + 12 * n > rep.plen)
+		n = (rep.plen - 4) / 12;
+	out("wakes since XR871 boot: %lu (newest first, last %u)",
+	    (unsigned long)rd32(rep.p), n);
+	for (k = 0; k < n; k++, q += 12) {
+		uint32_t age = rd32(q) / 1000;
+		unsigned r = q[4] | q[5] << 8, port = q[6] | q[7] << 8;
+		const char *wn = wake_name(r);
+		time_t t = now - age;
+		struct tm tm;
+		char ts[24] = "?";
+
+		if (localtime_r(&t, &tm))
+			strftime(ts, sizeof(ts), "%m-%d %H:%M:%S", &tm);
+		if (port)
+			out("#%-3lu %s  -%6lus  %-6s (0x%03x)  port %u from %u.%u.%u.%u",
+			    (unsigned long)rd32(rep.p) - k, ts, (unsigned long)age,
+			    wn ? wn : "?", r, port, q[8], q[9], q[10], q[11]);
+		else
+			out("#%-3lu %s  -%6lus  %-6s (0x%03x)",
+			    (unsigned long)rd32(rep.p) - k, ts, (unsigned long)age,
+			    wn ? wn : "?", r);
+	}
+	return 0;
+}
+
 /* returns -1 if c is not an extension command, else the exit code (after
  * answering the caller) */
 static int ext_command(char *c)
@@ -810,6 +851,8 @@ static int ext_command(char *c)
 
 	if (!strcmp(c, "status"))
 		rc = cmd_status();
+	else if (!strcmp(c, "wakes"))
+		rc = cmd_wakes();
 	else if (!strncmp(c, "mcu ", 4))
 		rc = cmd_mcu(c + 4);
 	else if (!strncmp(c, "gpio ", 5))

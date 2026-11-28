@@ -1,6 +1,19 @@
 # This is a configuration-only package that doesn't download source
 THINGINO_KOPT_SOURCE =
 
+################ CMDLINE (vendor boot loader) ####
+KOPT_CMDLINE = $(call qstrip,$(BR2_PACKAGE_THINGINO_KOPT_CMDLINE))
+# Passed by reference: the command line contains commas (mtdparts), which
+# would split the $(call) arguments if written out literally.
+KOPT_CMDLINE_QUOTED = "$(KOPT_CMDLINE)"
+ifneq ($(KOPT_CMDLINE),)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_CMDLINE
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CMDLINE_BOOL)
+	$(call KCONFIG_SET_OPT,CONFIG_CMDLINE,$(KOPT_CMDLINE_QUOTED))
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CMDLINE_OVERRIDE)
+endef
+endif
+
 ################ JZ_MAC #########################
 ifeq ($(BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V12),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V12
@@ -17,6 +30,15 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V13
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_V13)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_MODE)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_RMII)
+endef
+endif
+
+# T32 (PRJ007): no GPIO PHY hard reset. The SDK defconfig pulses PB26 (Goat
+# board.h); the vendor kernel's jz_mii_bus_probe (PRJ007 module, 0x8027f1a4)
+# and the thingino U-Boot do not touch a reset line (openimp #849).
+ifeq ($(SOC_FAMILY),t32)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_PHY_RESET
+	$(call KCONFIG_DISABLE_OPT,CONFIG_JZGPIO_PHY_RESET)
 endef
 endif
 
@@ -684,12 +706,10 @@ endef
 endif
 
 ifeq ($(BR2_THINGINO_AUDIO),y)
-ifeq ($(SOC_FAMILY),t33)
-# T33 (PRJ008): the ingenic-sdk has no T33 audio tree; the audio driver is the
-# kernel's own jzsound oss3 (sound/oss3, PRJ008 host + inner codec), built as
-# audio.ko like the vendor stack ships it (insmod audio.ko spk_gpio=-1
-# fragment_time=4). Kernel patch soc/t33/0008 brings the PRJ008 sources to the
-# vendor module's release (H20250929a).
+ifneq ($(filter t32 t33,$(SOC_FAMILY)),)
+# T32 (PRJ007) / T33 (PRJ008): the audio driver is the kernel's own jzsound oss3
+# (sound/oss3, PRJ00x host + inner codec), built as audio.ko like the vendor stack
+# ships it (insmod audio.ko spk_gpio=-1 ...), openimp #99 / #674.
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO
 	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
 	$(call KCONFIG_SET_OPT,CONFIG_SOUND_OSS3,m)
@@ -906,6 +926,7 @@ endif
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V12)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V13)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_PHY_RESET)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_INTERNAL_PHY)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MAC_4_4)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MMC)
@@ -962,6 +983,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RAMOOPS)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_KDEBUG)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_LOWMEM)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_CMDLINE)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS

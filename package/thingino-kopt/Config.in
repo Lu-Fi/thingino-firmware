@@ -508,12 +508,11 @@ config BR2_THINGINO_DIAG_LASTPANIC
 	  do not). /proc/diag_lastpanic shows the record of the previous
 	  boot; S02resetcause logs it.
 
-	  T41 (kernel 4.4.94, Lu-Fi/openimp#952): the record lives in the
-	  upper 2 KB of the RTC RAM (plain stores, no RTC handshake), with
-	  epc/ra/sp, task, panic text, the kernel log tail
-	  (/proc/diag_lastlog), a 1 Hz per-CPU heartbeat and the last
-	  watchdog ping (shows where a watchdog bite hit); RTCSAR keeps the
-	  short record as a second channel.
+	  T41 (kernel 4.4.94, Lu-Fi/openimp#952): RTCSAR with an early
+	  pre-armed write enable (the first RTC unlock after a reset takes
+	  tens of seconds there), an "alive" word every 10 s with the
+	  watchdog-ping age (shows watchdog starvation after a bite) and
+	  CPU1's reset pc. RTC RAM record only with diag_rtcram=1.
 
 	  KALLSYMS stays off (it changes sizeof(struct module) and breaks
 	  every prebuilt module). Resolve the logged addresses on the host

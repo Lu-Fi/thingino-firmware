@@ -8,7 +8,7 @@
 #   PANIC reason=hung_task|lockup|panic comm="..." [msg="..."] up=<bucket>
 #   RESTART reason=reboot|restart comm="..." up=<bucket>   (clean kernel restart, no panic)
 #   NORECORD rsr=0x...   (no kernel restart before the reset: WDT bite / power loss / hard hang)
-#     T41: + "hb last_up_ms=... wdt_ping_up_ms=... wdt_starved=0|1" from the RTC RAM heartbeat
+#     T41: + "alive uptime=... wdt_ping_age_s=... wdt_starved=0|1" (last alive word in RTCSAR) and errorepc1 (CPU1 pc at the reset)
 #  T41 (kernel 4.4.94, #952): record from the RTC RAM (src=rtcram, with ra/sp/badvaddr and
 #  /proc/diag_lastlog = kernel log tail at the oops/panic, logged as "log ..." lines).
 #   SLED class=... (reset-PC record, T23: ErrorEPC 0xa0xxxxxx; loc = code address)
@@ -33,7 +33,7 @@ summary() {
 	rec=$(grep '^record ' "$f")
 	if [ -z "$rec" ] || [ "$rec" = "record none" ]; then
 		# T41 RTC RAM heartbeat (#952): last alive time + watchdog starvation
-		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f") $(grep '^hb last' "$f")"
+		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f") $(grep -E '^(alive|hb last|errorepc1) ' "$f" | tr '\n' ' ')"
 		return
 	fi
 	reason=$(echo "$rec" | sed -n 's/.* reason=\([a-z_]*\).*/\1/p')

@@ -1,26 +1,25 @@
 From: Lu-Fi <lutz@fiebach.de>
-Subject: [PATCH] diag: last panic record in RTC RAM and RTCSAR (T41, 4.4.94)
+Subject: [PATCH] diag: reset-surviving last panic record (T41, 4.4.94)
 
 Port of the 3.10 JZ_DIAG_LASTPANIC (T23/T31) to the T41 xburst2 tree,
 Lu-Fi/openimp#952. Diagnostics only (CONFIG_JZ_DIAG_LASTPANIC, default n).
 
-Primary store: the upper 2 KB of the 4 KB RTC RAM (0x10004000, used by the
-vendor pm_fastboot.c for its resume code). Once switched on (WKUPPINCR as in
-the vendor rtc_ram_write_enable()) it takes plain word stores without the
-WENR/WRDY handshake, so oops, panic and restart paths can write it: reason,
-epc/ra/sp/badvaddr/cause, cpu, task, panic text, the kernel log tail at the
-oops/panic (kmsg_dump), a 1 Hz per-CPU heartbeat (interrupted pc/ra, task)
-and the time of the last watchdog ping (hook in ingenic_wdt_ping), so a
-watchdog bite without a panic still shows where the CPUs were.
+The record lives in RTC RTCSAR (survives the WDT reset). Measured on the
+Cinnado D1 T41NQ: WEN is one-shot, a write without it leaves WRDY low for
+seconds, and the first unlock after a reset takes tens of seconds, so the
+old in-path unlock never completed at oops/panic/restart time. A delayed
+work now unlocks early and keeps WEN armed; the death paths write at once.
+While there is no death record the work spends WEN every 10 s on an
+"alive" word with the seconds since the last watchdog ping (hook in
+ingenic_wdt_ping), so a watchdog bite shows watchdog starvation. CPU1's
+ErrorEPC (its pc at the reset) is shown too.
 
-Second store: RTCSAR, one word (format of the 3.10 version). The RTC write
-continues after a WRDY timeout, checks the read-back and retries: on T41
-WEN clears after every write and a write without it leaves WRDY low for
-seconds (measured on the Cinnado D1 T41NQ).
+An RTC RAM channel (record, heartbeat, kmsg_dump log tail) is included but
+off by default (diag_rtcram=1): a warm reboot with the RTC RAM switched on
+hung the board once.
 
-/proc/diag_lastpanic shows the decoded record of the previous boot,
-/proc/diag_lastlog the log tail; S02resetcause logs both. gate_rtc is kept
-enabled (no RTC driver on these images claims it).
+/proc/diag_lastpanic shows the decoded record; S02resetcause logs it.
+gate_rtc is kept enabled (no RTC driver on these images claims it).
 
 Signed-off-by: Lu-Fi <lutz@fiebach.de>
 ---
@@ -42,10 +41,10 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	bool "Diagnostics: last panic record in RTC RAM/RTCSAR (reset-surviving)"
 +	default n
 +	help
-+	  Keep the reason, epc/ra and task of the last oops, panic, hung
-+	  task or restart, the log tail and a per-CPU heartbeat in the RTC
-+	  RAM (plus a short record in RTCSAR) and show them as
-+	  /proc/diag_lastpanic and /proc/diag_lastlog after the next boot.
++	  Keep the reason, uptime bucket and epc (or task) of the last oops,
++	  panic, hung task or restart, or the watchdog-ping age of the last
++	  alive word, in RTC RTCSAR and show it as /proc/diag_lastpanic
++	  after the next boot (optional RTC RAM record: diag_rtcram=1).
 +	  Diagnostics only.
 +
  endmenu
@@ -73,39 +72,36 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  			printk("set RECOVERY_SIGNATURE\n");
 --- /dev/null
 +++ b/arch/mips/xburst2/common/diag_lastpanic.c
-@@ -0,0 +1,700 @@
+@@ -0,0 +1,788 @@
 +/*
 + * Reset-surviving record of the last kernel death (diagnostics only,
 + * CONFIG_JZ_DIAG_LASTPANIC, T41 kernel 4.4.94, Lu-Fi/openimp#952).
 + *
-+ * DRAM does not survive the WDT reset. Two RTC-domain stores do:
++ * DRAM does not survive the WDT reset; RTC RTCSAR (0x10003008) does. Every
++ * RTC register write needs the WENR unlock, and on T41 (measured on the
++ * Cinnado D1 T41NQ) WEN is one-shot, a write without it leaves WRDY low for
++ * seconds, and the first unlock after a reset takes tens of seconds. So a
++ * delayed work unlocks early and keeps WEN armed; the oops/panic/reboot
++ * paths then write at once. While no death record exists the work spends
++ * WEN every 10 s on an "alive" word (uptime bucket, seconds since the last
++ * watchdog ping, watchdog timeout), so a watchdog bite without a panic
++ * still shows that the watchdog was starved. CPU1's ErrorEPC (not touched
++ * by the boot ROM/SPL) is shown as its pc at the reset.
 + *
-+ * 1. RTC RAM (0x10004000, 4 KB; the vendor pm_fastboot.c keeps its resume
-+ *    code there). Once the RAM is switched on (WKUPPINCR bits 23/22 clear,
-+ *    21/20 set, as in the vendor rtc_ram_write_enable()) it takes plain
-+ *    word stores: no WENR/WRDY handshake, so it works in panic and restart
-+ *    context. The upper 2 KB (0x10004800) hold:
-+ *      a header (reason, epc/ra/sp/badvaddr/cause, cpu, task, panic text),
-+ *      a 1 Hz heartbeat per CPU (uptime, interrupted pc/ra, task) and the
-+ *      time of the last watchdog ping: after a watchdog bite without a
-+ *      kernel panic this shows where the CPUs were and whether the
-+ *      watchdog was starved,
-+ *      the tail of the kernel log at the oops/panic (kmsg_dump), 1792 bytes.
-+ *    The lower 2 KB are left to the vendor fastboot code.
-+ * 2. RTCSAR (0x10003008), one 32-bit word, needs the WENR unlock for every
-+ *    write (WEN is one-shot: it clears after the write; a write without it
-+ *    leaves WRDY low for seconds, measured on the T41 .34). Kept as the
-+ *    second channel with the format of the 3.10 T23/T31 version:
-+ *      [31:28] reason (1..8)
-+ *      [27]    jz_wdt_restart() was reached (clean restart after the record)
-+ *      [26:24] uptime bucket: <1m <10m <1h <6h <24h <3d <7d >=7d
-+ *      [23:0]  oops: [23] kseg2 (module) flag, [22:0] epc word offset;
-+ *              panic/reboot/restart: first 3 chars of current->comm
++ * RTCSAR, one 32-bit word, 0 = no record:
++ *   [31:28] reason (1..9; 9 = alive)
++ *   [27]    jz_wdt_restart() was reached (clean restart after the record)
++ *   [26:24] uptime bucket: <1m <10m <1h <6h <24h <3d <7d >=7d
++ *   [23:0]  oops: [23] kseg2 (module) flag, [22:0] epc word offset;
++ *           panic/reboot/restart: first 3 chars of current->comm;
++ *           alive: [23:12] s since the last watchdog ping, [11:0] timeout
++ *
++ * Optional (kernel parameter diag_rtcram=1, off by default: one warm reboot
++ * with the RTC RAM switched on hung the board): a larger record, heartbeat
++ * and log tail in the upper 2 KB of the RTC RAM (0x10004800).
 + *
 + * /proc/diag_lastpanic: read = decoded record of the previous boot;
-+ * write "oops", "panic", "selftest" (store a known record, no reset; then
-+ * reboot -f). /proc/diag_lastlog: kernel log tail of the previous boot's
-+ * oops/panic.
++ * write "oops", "panic", "selftest". /proc/diag_lastlog: RTC RAM log tail.
 + */
 +#include <linux/kernel.h>
 +#include <linux/init.h>
@@ -128,6 +124,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +#include <linux/hrtimer.h>
 +#include <linux/smp.h>
 +#include <linux/export.h>
++#include <linux/moduleparam.h>
 +#include <asm/addrspace.h>
 +#include <asm/mipsregs.h>
 +#include <asm/ptrace.h>
@@ -165,11 +162,11 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +
 +enum {
 +	R_NONE = 0, R_OOPS, R_PANIC, R_HUNG, R_LOCKUP, R_REBOOT, R_RESTART,
-+	R_OOPS_IRQ, R_SELFTEST,
++	R_OOPS_IRQ, R_SELFTEST, R_ALIVE,
 +};
 +static const char *const reason_name[16] = {
 +	"none", "oops", "panic", "hung_task", "lockup", "reboot", "restart",
-+	"oops_in_irq", "selftest",
++	"oops_in_irq", "selftest", "alive",
 +};
 +static const char *const up_name[8] = {
 +	"<1m", "1m-10m", "10m-1h", "1h-6h", "6h-24h", "1d-3d", "3d-7d", ">=7d",
@@ -181,7 +178,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +} rec;
 +
 +static struct {
-+	u32 errorepc, rtcsar, rtccr, rsr, wkup;
++	u32 errorepc, errorepc1, rtcsar, rtccr, rsr, wkup;
 +	int clr_rc, ram_rc, ram_ok, ram_prev;
 +	u32 clr_rb;
 +} boot;
@@ -190,6 +187,10 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +static u32 prev[RR_WORDS];
 +static char prev_log[RR_LOG_MAX + 1];
 +static u32 prev_loglen;
++
++static struct {
++	u32 armed, writes, alive;
++} arm;
 +
 +/* status of the last RTCSAR write attempt (shown in /proc) */
 +static struct {
@@ -288,9 +289,16 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	for (t = 0; t < 3; t++) {
 +		lw.stage = 1;
 +		wait_bit(D_RTCCR, RTCCR_WRDY, ms);
-+		DREG(D_WENR) = 0xa55a;
-+		lw.stage = 2;
-+		wait_bit(D_RTCCR, RTCCR_WRDY, ms);
++		/*
++		 * WEN pre-armed by diag_arm_fn(): write at once. The first
++		 * unlock after a reset takes tens of seconds on T41, so the
++		 * panic/restart paths rely on the armed WEN.
++		 */
++		if (!(t == 0 && (rd2(D_WENR) & WENR_WEN))) {
++			DREG(D_WENR) = 0xa55a;
++			lw.stage = 2;
++			wait_bit(D_RTCCR, RTCCR_WRDY, ms);
++		}
 +		lw.stage = 3;
 +		if (!wait_bit(D_WENR, WENR_WEN, ms))
 +			continue;
@@ -430,8 +438,12 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +}
 +
 +/* called from ingenic_wdt_ping() */
++static u32 wdt_ping_ms, wdt_tmo_s;
++
 +void diag_lastpanic_wdt_ping(unsigned int timeout_s)
 +{
++	wdt_ping_ms = up_ms();
++	wdt_tmo_s = timeout_s;
 +	if (!boot.ram_ok)
 +		return;
 +	RR(RR_WDTPING) = up_ms();
@@ -499,6 +511,9 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +			r = R_LOCKUP;
 +		rec.word = 0;
 +		fill_comm(r);
++	} else if (rd2(D_RTCSAR) == rec.word) {
++		rr_event(rec.reason, NULL, msg);
++		return NOTIFY_DONE;	/* the oops record is already stored */
 +	}
 +	rr_event(rec.reason, NULL, msg);
 +	rtc_write(D_RTCSAR, rec.word, 200);
@@ -615,6 +630,9 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		   lw.val, lw.rb, lw.rtccr0, lw.wenr, rd2(D_RTCSAR),
 +		   boot.clr_rc, boot.clr_rb);
 +	seq_printf(m, "errorepc %pS\n", (void *)boot.errorepc);
++	/* CPU1 is not touched by the boot ROM/SPL: its ErrorEPC is its pc at the reset */
++	seq_printf(m, "errorepc1 0x%08x %pS\n", boot.errorepc1, (void *)boot.errorepc1);
++	seq_printf(m, "arm armed=%u writes=%u alive=%u\n", arm.armed, arm.writes, arm.alive);
 +	/* the RTC RAM record is authoritative when it was there at boot */
 +	if (boot.ram_prev) {
 +		u32 r = prev[RR_REASON] & 0xf;
@@ -626,6 +644,14 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		show_rtcsar(m, w);
 +	} else {
 +		seq_printf(m, "record none\n");
++		if (reason == R_ALIVE) {
++			u32 age = (w >> 12) & 0xfff, tmo = w & 0xfff;
++
++			/* no death record: the last alive word before the reset */
++			seq_printf(m, "alive uptime=%s wdt_ping_age_s=%u wdt_timeout_s=%u wdt_starved=%d\n",
++				   up_name[(w >> 24) & 7], age, tmo,
++				   tmo && age != 0xfff && age + 10 >= tmo);
++		}
 +	}
 +	return 0;
 +}
@@ -699,21 +725,21 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +
 +static struct clk *rtc_clk;
 +
-+static void diag_clear_fn(struct work_struct *w)
-+{
-+	if (rec.valid)
-+		return;	/* a new record was written meanwhile */
-+	boot.clr_rc = rtc_write(D_RTCSAR, 0, 1000);
-+	boot.clr_rb = rd2(D_RTCSAR);
-+	pr_info("diag_lastpanic: previous rtcsar record cleared rc=%d rtcsar=0x%08x (%u ms)\n",
-+		boot.clr_rc, boot.clr_rb, lw.t_ms);
-+}
-+static DECLARE_DELAYED_WORK(diag_clear_work, diag_clear_fn);
++/*
++ * RTC RAM channel: off by default. Booting with WKUPPINCR left at the RAM-on
++ * value (0x00330064) after a warm reset hung the T41 board once (#952,
++ * 2026-11-29; the boot ROM/SPL may take it for a fastboot resume). Only for
++ * experiments: kernel parameter diag_rtcram=1.
++ */
++static int rram_allow;
++core_param(diag_rtcram, rram_allow, int, 0444);
 +
 +static void rram_init(void)
 +{
 +	u32 i, len;
 +
++	if (!rram_allow)
++		return;
 +	if ((boot.wkup & WKUP_RAM_MASK) != WKUP_RAM_ON)
 +		boot.ram_rc = rtc_write(D_WKUP, (boot.wkup & ~WKUP_RAM_MASK) | WKUP_RAM_ON, 200);
 +	boot.ram_ok = (rd2(D_WKUP) & WKUP_RAM_MASK) == WKUP_RAM_ON;
@@ -738,6 +764,67 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		boot.ram_ok = 0;	/* RAM does not hold a word */
 +}
 +
++/*
++ * WEN pre-arming + alive word (process context, delayed work).
++ * Measured on the T41 .34: WEN is one-shot (clears after each RTC write) and
++ * the first unlock after a reset takes tens of seconds, so the death paths
++ * cannot unlock in time. This work writes WENR once, polls until WEN is set
++ * and leaves it set; every 10 s it spends it on an "alive" word (uptime
++ * bucket, seconds since the last watchdog ping, watchdog timeout) and arms
++ * again. After a watchdog bite without a panic the alive word tells how long
++ * the watchdog had not been fed. Stops once a death record was written.
++ */
++static unsigned long arm_req;	/* jiffies of the last WENR write, 0 = none */
++
++static void diag_arm_fn(struct work_struct *w);
++static DECLARE_DELAYED_WORK(diag_arm_work, diag_arm_fn);
++
++static u32 alive_word(void)
++{
++	u32 age = wdt_ping_ms ? (up_ms() - wdt_ping_ms) / 1000 : 0xfff;
++
++	return (R_ALIVE << 28) | (up_bucket(uptime_s()) << 24) |
++	       (min_t(u32, age, 0xfff) << 12) | min_t(u32, wdt_tmo_s, 0xfff);
++}
++
++static void diag_arm_fn(struct work_struct *w)
++{
++	static unsigned long next_alive;
++
++	if (rec.valid)
++		return;	/* a death/restart record owns RTCSAR now */
++	if (!(rd2(D_WENR) & WENR_WEN)) {
++		arm.armed = 0;
++		if (!arm_req || time_after(jiffies, arm_req + 120 * HZ)) {
++			wait_bit(D_RTCCR, RTCCR_WRDY, 50);
++			DREG(D_WENR) = 0xa55a;
++			arm_req = jiffies;
++		}
++		schedule_delayed_work(&diag_arm_work, HZ / 2);
++		return;
++	}
++	arm_req = 0;
++	arm.armed = 1;
++	if (!next_alive || time_after_eq(jiffies, next_alive)) {
++		/* rtc_write() uses the armed WEN (fast), then re-arm */
++		if (!rtc_write(D_RTCSAR, alive_word(), 200)) {
++			arm.alive++;
++			if (!boot.clr_rb && boot.rtcsar)
++				boot.clr_rb = 1;	/* previous record replaced */
++		}
++		arm.writes++;
++		next_alive = jiffies + 10 * HZ;
++		schedule_delayed_work(&diag_arm_work, HZ / 10);
++		return;
++	}
++	schedule_delayed_work(&diag_arm_work, HZ);
++}
++
++static void read_epc1(void *p)
++{
++	*(u32 *)p = read_c0_errorepc();
++}
++
 +static int __init diag_lastpanic_init(void)
 +{
 +	/*
@@ -750,14 +837,15 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		clk_prepare_enable(rtc_clk);
 +	wait_bit(D_RTCCR, RTCCR_WRDY, 20);
 +	boot.errorepc = read_c0_errorepc();
++	if (num_online_cpus() > 1)
++		smp_call_function_single(1, read_epc1, &boot.errorepc1, 1);
 +	boot.rtccr = rd2(D_RTCCR);
 +	boot.rtcsar = rd2(D_RTCSAR);
 +	boot.rsr = DREG(D_RSR);
 +	boot.wkup = rd2(D_WKUP);
 +	rram_init();
-+	/* clear RTCSAR later, off the boot path (the write can take long) */
-+	if (boot.rtcsar)
-+		schedule_delayed_work(&diag_clear_work, 5 * HZ);
++	/* unlock off the boot path; the first alive word replaces the record */
++	schedule_delayed_work(&diag_arm_work, 2 * HZ);
 +	register_die_notifier(&diag_die_nb);
 +	atomic_notifier_chain_register(&panic_notifier_list, &diag_panic_nb);
 +	register_reboot_notifier(&diag_reboot_nb);
@@ -767,10 +855,9 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	}
 +	proc_create("diag_lastpanic", 0600, NULL, &diag_fops);
 +	proc_create("diag_lastlog", 0400, NULL, &log_fops);
-+	pr_info("diag_lastpanic: prev rtcsar=0x%08x rtccr=0x%08x rsr=0x%08x wkup=0x%08x rtcram ok=%d rc=%d prev=%d reason=%u log=%u\n",
-+		boot.rtcsar, boot.rtccr, boot.rsr, boot.wkup, boot.ram_ok,
-+		boot.ram_rc, boot.ram_prev, boot.ram_prev ? prev[RR_REASON] : 0,
-+		prev_loglen);
++	pr_info("diag_lastpanic: prev rtcsar=0x%08x rtccr=0x%08x rsr=0x%08x errorepc1=0x%08x wkup=0x%08x rtcram allow=%d ok=%d rc=%d prev=%d\n",
++		boot.rtcsar, boot.rtccr, boot.rsr, boot.errorepc1, boot.wkup,
++		rram_allow, boot.ram_ok, boot.ram_rc, boot.ram_prev);
 +	return 0;
 +}
 +core_initcall(diag_lastpanic_init);

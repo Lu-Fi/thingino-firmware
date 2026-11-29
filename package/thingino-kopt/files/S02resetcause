@@ -8,6 +8,9 @@
 #   PANIC reason=hung_task|lockup|panic comm="..." [msg="..."] up=<bucket>
 #   RESTART reason=reboot|restart comm="..." up=<bucket>   (clean kernel restart, no panic)
 #   NORECORD rsr=0x...   (no kernel restart before the reset: WDT bite / power loss / hard hang)
+#     T41: + "hb last_up_ms=... wdt_ping_up_ms=... wdt_starved=0|1" from the RTC RAM heartbeat
+#  T41 (kernel 4.4.94, #952): record from the RTC RAM (src=rtcram, with ra/sp/badvaddr and
+#  /proc/diag_lastlog = kernel log tail at the oops/panic, logged as "log ..." lines).
 #   SLED class=... (reset-PC record, T23: ErrorEPC 0xa0xxxxxx; loc = code address)
 #  rsr = CPM RSR 0x10000008: bit0 power-on, bit1 WDT, bit3 hibernate (T21 PM; same CPM on T23/T31).
 # The same lines are logged again after 120 s (remote syslog is reachable then, module symbols loaded).
@@ -29,7 +32,8 @@ summary() {
 	rsr=$(echo "$raw" | sed -n 's/.* rsr=\(0x[0-9a-f]*\).*/\1/p')
 	rec=$(grep '^record ' "$f")
 	if [ -z "$rec" ] || [ "$rec" = "record none" ]; then
-		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f")"
+		# T41 RTC RAM heartbeat (#952): last alive time + watchdog starvation
+		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f") $(grep '^hb last' "$f")"
 		return
 	fi
 	reason=$(echo "$rec" | sed -n 's/.* reason=\([a-z_]*\).*/\1/p')
@@ -61,6 +65,11 @@ report() {
 		f=$D/lastpanic; [ -n "$tag" ] && f=$D/lastpanic-late
 		cat $P > $f 2>/dev/null
 		while IFS= read -r l; do logger -t resetcause "$tag$l"; done < $f
+		# T41 (#952): kernel log tail of the previous boot's oops/panic (RTC RAM)
+		if [ -s /proc/diag_lastlog ] || [ -n "$(head -c1 /proc/diag_lastlog 2>/dev/null)" ]; then
+			cat /proc/diag_lastlog > $D/lastlog 2>/dev/null
+			tail -n 20 $D/lastlog | while IFS= read -r l; do logger -t resetcause "${tag}log $l"; done
+		fi
 		logger -p user.crit -t resetcause "$tag$(summary $f)"
 		# reset-PC channel (JZ_DIAG_EPC_SLED, T23): one line, e.g.
 		# SLED class=kernel_oops loc=0x80123458 <func+0x../0x..> | SLED class=other reason=reboot ...
@@ -80,8 +89,11 @@ start)
 	report ""
 	# keep the record over the next reboot (only when there is one; rare flash write)
 	if [ -w /opt ] && grep -q '^record reason' $D/lastpanic 2>/dev/null; then
-		mkdir -p /opt/diag-lastreset && cp $D/lastpanic /opt/diag-lastreset/lastpanic-$(date +%Y%m%d%H%M%S 2>/dev/null) 2>/dev/null
+		ts=$(date +%Y%m%d%H%M%S 2>/dev/null)
+		mkdir -p /opt/diag-lastreset && cp $D/lastpanic /opt/diag-lastreset/lastpanic-$ts 2>/dev/null
+		[ -s $D/lastlog ] && cp $D/lastlog /opt/diag-lastreset/lastlog-$ts 2>/dev/null
 		ls -1t /opt/diag-lastreset/lastpanic-* 2>/dev/null | tail -n +6 | xargs -r rm -f
+		ls -1t /opt/diag-lastreset/lastlog-* 2>/dev/null | tail -n +6 | xargs -r rm -f
 	fi
 	# diag1 compatibility: pstore files, if a ramoops kernel left any
 	if [ -d /sys/fs/pstore ] && ls /sys/fs/pstore/* >/dev/null 2>&1; then

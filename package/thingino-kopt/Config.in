@@ -508,9 +508,12 @@ config BR2_THINGINO_DIAG_LASTPANIC
 	  do not). /proc/diag_lastpanic shows the record of the previous
 	  boot; S02resetcause logs it.
 
-	  T41 (kernel 4.4.94, Lu-Fi/openimp#952): ported with the RTCSAR
-	  channel only (no CP0 copy, no reset-PC sled); whether RTCSAR
-	  survives the T41 watchdog reset is still to be measured.
+	  T41 (kernel 4.4.94, Lu-Fi/openimp#952): the record lives in the
+	  upper 2 KB of the RTC RAM (plain stores, no RTC handshake), with
+	  epc/ra/sp, task, panic text, the kernel log tail
+	  (/proc/diag_lastlog), a 1 Hz per-CPU heartbeat and the last
+	  watchdog ping (shows where a watchdog bite hit); RTCSAR keeps the
+	  short record as a second channel.
 
 	  KALLSYMS stays off (it changes sizeof(struct module) and breaks
 	  every prebuilt module). Resolve the logged addresses on the host

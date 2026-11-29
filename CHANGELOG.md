@@ -4,6 +4,21 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
+  soc/t41/0003, Lu-Fi/openimp#952): the last-panic record now lives in the
+  upper 2 KB of the RTC RAM (0x10004800), which takes plain stores once it
+  is switched on (vendor rtc_ram_write_enable() bits), so the oops, panic
+  and restart paths no longer depend on the RTC WENR/WRDY handshake that
+  failed there. Record: reason, epc/ra/sp/badvaddr/cause, cpu, task, panic
+  text, the kernel log tail at the oops/panic (/proc/diag_lastlog, kmsg_dump),
+  a 1 Hz per-CPU heartbeat (interrupted pc/ra, task) and the last watchdog
+  ping (ingenic_wdt_ping hook): a watchdog bite without a panic shows where
+  the CPUs were and wdt_starved=1. RTCSAR stays the second channel; its
+  write goes on after a WRDY timeout, checks the read-back and retries
+  (measured on the Cinnado D1 T41NQ: WEN clears after every write, a write
+  without it leaves WRDY low for > 2 s). S02resetcause logs the heartbeat
+  on NORECORD and the log tail ("log ..." lines, kept in /opt/diag-lastreset).
+
 - kernel rmem (/dev/rmem flush ioctl): the 3.10.14 range/direction check
   (0101) ported to the kernels that never got it: T33 vendor 3.10.14
   (soc/t33/0010) and 4.4.94 T32 / T31 / T23 (soc/t32/0004, soc/t31/0002,

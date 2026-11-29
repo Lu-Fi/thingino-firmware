@@ -394,7 +394,7 @@ static void handle_frame(const uint8_t *b, int len)
 			ext_enable();
 		}
 		break;
-	case 0xd0: case 0xd1: case 0xd2: case 0xd3: case 0xd4: case 0xd6:
+	case 0xd0: case 0xd1: case 0xd2: case 0xd3: case 0xd4: case 0xd6: case 0xd7:
 	case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc:
 		/* extension replies / events: never echoed back */
 		handle_ext(cmd, param, len > HDR_LEN ? b + HDR_LEN : b, len > HDR_LEN ? plen : 0);
@@ -740,7 +740,7 @@ static void ctl_input(void)
 		send_frame(0x83, 1, NULL, 0);
 	} else {
 		logk("unknown control command '%s'", c);
-		out("unknown command '%s' (status, mcu, gpio, fwupdate, sleep, stay, wifi, probe, ap, sta, scan, led, wakes)", c);
+		out("unknown command '%s' (status, mcu, gpio, fwupdate, sleep, stay, wifi, probe, ap, sta, scan, led, wakes, powerlog)", c);
 		rc = 2;
 	}
 	if (!rc)
@@ -1078,7 +1078,7 @@ static void usage(void)
 		"  -b  run in background\n  -v  verbose\n"
 		"  -l  write XR871 log lines to <file> instead of syslog\n"
 		"  -c  send a command to the running daemon:\n"
-		"      status | wakes | mcu <cmd> <val> [force] | gpio <PAn> <0|1|in|blink|off> [s]\n"
+		"      status | wakes | powerlog | mcu <cmd> <val> [force] | gpio <PAn> <0|1|in|blink|off> [s]\n"
 		"      gpio scan [s] PAn [PAn ...] | fwupdate <file> [--commit] [--reboot]\n"
 		"      [--force-stage] | fwupdate --info|--abort|--commit\n"
 		"      sleep [s] | stay | wifi | probe | ap <ssid> [psk] | sta | scan\n");

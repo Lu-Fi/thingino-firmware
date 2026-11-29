@@ -5,19 +5,22 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 ## Unreleased (Lu-Fi fork)
 
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
-  soc/t41/0003, Lu-Fi/openimp#952): the last-panic record now lives in the
-  upper 2 KB of the RTC RAM (0x10004800), which takes plain stores once it
-  is switched on (vendor rtc_ram_write_enable() bits), so the oops, panic
-  and restart paths no longer depend on the RTC WENR/WRDY handshake that
-  failed there. Record: reason, epc/ra/sp/badvaddr/cause, cpu, task, panic
-  text, the kernel log tail at the oops/panic (/proc/diag_lastlog, kmsg_dump),
-  a 1 Hz per-CPU heartbeat (interrupted pc/ra, task) and the last watchdog
-  ping (ingenic_wdt_ping hook): a watchdog bite without a panic shows where
-  the CPUs were and wdt_starved=1. RTCSAR stays the second channel; its
-  write goes on after a WRDY timeout, checks the read-back and retries
-  (measured on the Cinnado D1 T41NQ: WEN clears after every write, a write
-  without it leaves WRDY low for > 2 s). S02resetcause logs the heartbeat
-  on NORECORD and the log tail ("log ..." lines, kept in /opt/diag-lastreset).
+  soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.
+  Measured on the Cinnado D1 T41NQ: WEN clears after every RTC write, the
+  first unlock after a reset takes tens of seconds and re-writing WENR
+  restarts it, so the old in-path unlock never completed. A delayed work
+  now unlocks early and keeps WEN armed; oops/panic write at once (one
+  unlock request per second, 1.5 s budget, spinlock). While there is no
+  death record an "alive" word every 10 s keeps the seconds since the last
+  watchdog ping (ingenic_wdt_ping hook): a watchdog bite shows
+  wdt_starved=1. CPU1's ErrorEPC is shown as errorepc1. Device proof:
+  3/3 sysrq crashes -> reason=oops epc=sysrq_handle_crash+0x10, 3/3
+  watchdog bites -> NORECORD + wdt_ping_age_s 55-57 wdt_starved=1, warm
+  reboot OK. Open: a clean reboot leaves no reboot record (the restart-time
+  write does not land; shows as NORECORD with a fresh watchdog ping). An
+  RTC RAM channel (record, heartbeat, log tail) is in the code but off
+  (diag_rtcram=1): a warm reboot with the RTC RAM switched on hung the
+  board until a power cycle. S02resetcause logs alive/errorepc1.
 
 - kernel rmem (/dev/rmem flush ioctl): the 3.10.14 range/direction check
   (0101) ported to the kernels that never got it: T33 vendor 3.10.14

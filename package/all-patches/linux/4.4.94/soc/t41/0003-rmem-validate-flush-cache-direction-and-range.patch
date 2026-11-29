@@ -1,0 +1,59 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] rmem: validate direction and range of RMEM_CMD_FLUSH_CACHE (t41)
+
+On top of soc/t41 0001-0002.
+
+The T41 4.4.94 rmem driver hands the user's {addr, len, dir} to
+dma_sync_single_for_device(NULL, addr, ...): addr is a physical address
+(libimp and OpenIMP pass the rmem physical address on T41) and, without
+HIGHMEM, the cache maintenance runs on KSEG0 + addr.  A user virtual
+address (0x7xxxxxxx) became a kseg2 address and oopsed ("Unable to handle
+kernel paging request at f5d9d000"), and DMA_NONE (3) or an unknown
+direction hit BUG() in __dma_sync_virtual().  Now: unknown direction
+-EINVAL, len 0 no-op, a wrapping range or one that ends above the 512 MiB
+KSEG0 window -EFAULT.  Valid callers (rmem PA, dir 0..2) see no change.
+Lu-Fi/openimp#1009, same class as #996 on the other SoCs.
+
+Tested on a T41NQ (4.4.94) with a copy of the patched driver as a module:
+rmem PA flush 0 and the written-back page reaches DDR (4096/4096 bytes),
+dir 3 / 7 -EINVAL, user VA / 0x80000000 / wrap / beyond 512 MiB -EFAULT,
+0 oops.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+--- a/drivers/misc/rmem.c
++++ b/drivers/misc/rmem.c
+@@ -33,6 +33,8 @@
+ 
+ static struct miscdevice	mdev;
+ 
++#define RMEM_KSEG0_LIMIT	0x20000000U	/* physical window of KSEG0 */
++
+ struct rmem_flush_cache_info {
+ 	unsigned int	addr;
+ 	unsigned int	len;
+@@ -59,6 +61,23 @@
+ 		return -EFAULT;
+ 	}
+ 
++	/*
++	 * addr is a PHYSICAL address here (dma_sync_single_for_device; libimp
++	 * and OpenIMP pass the rmem physical address on T41).  Without HIGHMEM
++	 * the kernel runs the cache maintenance on KSEG0 + addr, which is only
++	 * an unmapped cached address for addr < 512 MiB: a user virtual address
++	 * (0x7xxxxxxx) became a kseg2 address and oopsed ("Unable to handle
++	 * kernel paging request at f5d9d000"), and __dma_sync() BUG()s on
++	 * DMA_NONE (3) or an unknown direction.
++	 */
++	if (!valid_dma_direction(info.dir))
++		return -EINVAL;
++	if (!info.len)
++		return 0;
++	if (info.addr + info.len < info.addr ||
++	    info.addr + info.len > RMEM_KSEG0_LIMIT)
++		return -EFAULT;
++
+ 	/* dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir); */
+ 	dma_sync_single_for_device(NULL, (dma_addr_t)info.addr, info.len, info.dir);
+ 

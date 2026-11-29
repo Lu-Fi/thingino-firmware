@@ -72,7 +72,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  			printk("set RECOVERY_SIGNATURE\n");
 --- /dev/null
 +++ b/arch/mips/xburst2/common/diag_lastpanic.c
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,823 @@
 +/*
 + * Reset-surviving record of the last kernel death (diagnostics only,
 + * CONFIG_JZ_DIAG_LASTPANIC, T41 kernel 4.4.94, Lu-Fi/openimp#952).
@@ -272,53 +272,83 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +
 +/*
 + * RTC register write. Measured on the T41 .34 (#952): WEN clears after
-+ * every write, and a write without WEN leaves WRDY low for > 2 s; writing
-+ * WENR again recovers it. So a WRDY timeout before the unlock is not fatal
-+ * (go on and write WENR), and the result is judged by the read-back, with
-+ * retries (as the vendor pm.h rtc_write_reg() does).
++ * every write; the unlock takes 30-230 ms at run time but tens of seconds
++ * after a reset, and writing WENR again restarts it. So: one WENR write per
++ * attempt window (none if WEN is already armed by diag_arm_fn()), then wait
++ * for WEN within a total time budget, write, judge by the read-back.
++ * Serialised with a spinlock; the death paths only try it for a while (the
++ * holder may be a CPU stopped by panic).
 + */
-+static int rtc_write(u32 reg, u32 val, int ms)
-+{
-+	unsigned long t0 = jiffies;
-+	int t;
++static DEFINE_SPINLOCK(rtc_lock);
 +
++static int rtc_write(u32 reg, u32 val, int budget_ms)
++{
++	unsigned long fl;
++	int us = 0, left = budget_ms * 100, locked = 0, unlocks = 0, i;
++
++	for (i = 0; i < 30000; i++) {	/* <= 300 ms */
++		if (spin_trylock_irqsave(&rtc_lock, fl)) {
++			locked = 1;
++			break;
++		}
++		udelay(10);
++	}
++	if (!locked)
++		local_irq_save(fl);
++	if (reg == D_RTCSAR && (val >> 28) == R_ALIVE && rec.valid) {
++		/* a death record came in meanwhile: never overwrite it */
++		if (locked)
++			spin_unlock_irqrestore(&rtc_lock, fl);
++		else
++			local_irq_restore(fl);
++		return -1;
++	}
 +	lw.n++;
 +	lw.reg = reg;
 +	lw.val = val;
 +	lw.rtccr0 = rd2(D_RTCCR);
-+	for (t = 0; t < 3; t++) {
++	lw.rc = -1;
++	while (left > 0) {
 +		lw.stage = 1;
-+		wait_bit(D_RTCCR, RTCCR_WRDY, ms);
-+		/*
-+		 * WEN pre-armed by diag_arm_fn(): write at once. The first
-+		 * unlock after a reset takes tens of seconds on T41, so the
-+		 * panic/restart paths rely on the armed WEN.
-+		 */
-+		if (!(t == 0 && (rd2(D_WENR) & WENR_WEN))) {
-+			DREG(D_WENR) = 0xa55a;
++		while (!(rd2(D_RTCCR) & RTCCR_WRDY) && left-- > 0)
++			udelay(10), us += 10;
++		if (!(rd2(D_WENR) & WENR_WEN)) {
++			/* (re)request the unlock at most every 1 s */
++			if (!unlocks || us >= unlocks * 1000000) {
++				DREG(D_WENR) = 0xa55a;
++				unlocks++;
++			}
 +			lw.stage = 2;
-+			wait_bit(D_RTCCR, RTCCR_WRDY, ms);
++			while (!(rd2(D_WENR) & WENR_WEN) && left-- > 0 &&
++			       us < unlocks * 1000000)
++				udelay(10), us += 10;
++			if (!(rd2(D_WENR) & WENR_WEN))
++				continue;
++			while (!(rd2(D_RTCCR) & RTCCR_WRDY) && left-- > 0)
++				udelay(10), us += 10;
 +		}
-+		lw.stage = 3;
-+		if (!wait_bit(D_WENR, WENR_WEN, ms))
-+			continue;
 +		lw.wenr = rd2(D_WENR);
 +		DREG(reg) = val;
-+		lw.stage = 4;
-+		wait_bit(D_RTCCR, RTCCR_WRDY, ms);
++		lw.stage = 3;
++		while (!(rd2(D_RTCCR) & RTCCR_WRDY) && left-- > 0)
++			udelay(10), us += 10;
 +		lw.rb = rd2(reg);
 +		if (lw.rb == val) {
 +			lw.stage = 0;
-+			lw.rc = t;
-+			lw.ok++;
-+			lw.t_ms = jiffies_to_msecs(jiffies - t0);
-+			return 0;
++			lw.rc = unlocks;
++			break;
 +		}
 +	}
-+	lw.rc = -1;
-+	lw.fail++;
-+	lw.t_ms = jiffies_to_msecs(jiffies - t0);
-+	return -1;
++	if (lw.rc < 0)
++		lw.fail++;
++	else
++		lw.ok++;
++	lw.t_ms = us / 1000;
++	if (locked)
++		spin_unlock_irqrestore(&rtc_lock, fl);
++	else
++		local_irq_restore(fl);
++	return lw.rc < 0 ? -1 : 0;
 +}
 +
 +/* ---- RTC RAM channel ---- */
@@ -478,7 +508,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	if (boot.ram_ok)
 +		RR(RR_FLAGS) |= RRF_RESTART;
 +	rec.word |= W_RESTART;
-+	rtc_write(D_RTCSAR, rec.word, 200);
++	rtc_write(D_RTCSAR, rec.word, 1500);
 +}
 +
 +static int diag_die(struct notifier_block *nb, unsigned long val, void *data)
@@ -494,7 +524,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	make_word(enc_epc23(regs->cp0_epc));
 +	rec.valid = 1;
 +	rr_event(rec.reason, regs, args->str);
-+	rtc_write(D_RTCSAR, rec.word, 200);
++	rtc_write(D_RTCSAR, rec.word, 1500);
 +	return NOTIFY_DONE;
 +}
 +
@@ -516,7 +546,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		return NOTIFY_DONE;	/* the oops record is already stored */
 +	}
 +	rr_event(rec.reason, NULL, msg);
-+	rtc_write(D_RTCSAR, rec.word, 200);
++	rtc_write(D_RTCSAR, rec.word, 1500);
 +	return NOTIFY_DONE;
 +}
 +
@@ -525,7 +555,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	if (!rec.valid) {
 +		fill_comm(R_REBOOT);
 +		rr_event(R_REBOOT, NULL, NULL);
-+		rtc_write(D_RTCSAR, rec.word, 200);
++		rtc_write(D_RTCSAR, rec.word, 1500);
 +	}
 +	return NOTIFY_DONE;
 +}
@@ -796,8 +826,13 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	if (!(rd2(D_WENR) & WENR_WEN)) {
 +		arm.armed = 0;
 +		if (!arm_req || time_after(jiffies, arm_req + 120 * HZ)) {
++			unsigned long fl;
++
++			spin_lock_irqsave(&rtc_lock, fl);
 +			wait_bit(D_RTCCR, RTCCR_WRDY, 50);
-+			DREG(D_WENR) = 0xa55a;
++			if (!(rd2(D_WENR) & WENR_WEN))
++				DREG(D_WENR) = 0xa55a;
++			spin_unlock_irqrestore(&rtc_lock, fl);
 +			arm_req = jiffies;
 +		}
 +		schedule_delayed_work(&diag_arm_work, HZ / 2);
@@ -807,7 +842,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	arm.armed = 1;
 +	if (!next_alive || time_after_eq(jiffies, next_alive)) {
 +		/* rtc_write() uses the armed WEN (fast), then re-arm */
-+		if (!rtc_write(D_RTCSAR, alive_word(), 200)) {
++		if (!rtc_write(D_RTCSAR, alive_word(), 300)) {
 +			arm.alive++;
 +			if (!boot.clr_rb && boot.rtcsar)
 +				boot.clr_rb = 1;	/* previous record replaced */

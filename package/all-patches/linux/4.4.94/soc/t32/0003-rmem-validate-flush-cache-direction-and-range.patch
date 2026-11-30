@@ -1,7 +1,7 @@
 From: Lu-Fi <lutz@fiebach.de>
 Subject: [PATCH] rmem: validate direction and range of RMEM_CMD_FLUSH_CACHE (t32)
 
-On top of soc/t32 0001-0003.
+On top of soc/t32 0001-0002.
 
 Port of package/all-patches/linux/3.10.14/0101 to the 4.4.94 T32 rmem driver,
 which never received it (t32 kernels do not apply the 3.10.14 cumulative

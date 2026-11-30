@@ -1,5 +1,5 @@
 From: Lu-Fi <lutz@fiebach.de>
-Subject: [PATCH] rmem: validate direction and range of RMEM_CMD_FLUSH_CACHE (t31)
+Subject: [PATCH] rmem: validate direction and range of RMEN_CMD_FLUSH_CACHE (t31)
 
 On top of soc/t31 0001.
 

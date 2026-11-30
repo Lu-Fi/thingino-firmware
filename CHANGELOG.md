@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Fork sync 2026-11-30: merged upstream aperto 114549b7b (44 commits:
+  thingino.json split into image config + user delta, firstboot backup
+  wipe, raptor sync, wifi shared GMAC, merged rmem flush checks #2306/
+  #2307/#2308). One copy per rmem patch kept (upstream's); fork-only
+  kernel patches renumbered: 4.4.94 soc/t32 0003-mmc -> 0004-mmc,
+  soc/t41 0003-diag-lastpanic -> 0004-diag-lastpanic.
 - T33L (jzt33l_d61_t33l_cv2005_eth, Lu-Fi/openimp#925): the user overlay
   ships the vendor cv2005 sensor ko patched by open-tx-isp
   tools/patch_cv2005_again.py (again codes 0x0d-0x0f in SDK 2.1.0 order;
@@ -133,6 +139,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   re-programs the op after its stop/reset (patch 0010). Before, the retry
   fired an empty op, logged "recovered after reset+retry" and returned
   success although nothing was blended (Lu-Fi/openimp#875).
+
+## Unreleased
+
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

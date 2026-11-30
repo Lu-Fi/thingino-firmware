@@ -4,6 +4,19 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 reset diagnostics (soc/t41/0003 + rcK, Lu-Fi/openimp#1038): a clean
+  reboot now leaves its record (RESTART reason=reboot comm=rcK). Cause:
+  on the Cinnado D1 T41NQ the RTC stops counting while the streamer is
+  stopped (RTCSR frozen, WDT/TCU unaffected; measured with timps
+  stop/start), and rcK stops timps first, so no RTC write could complete
+  in the reboot notifier or jz_wdt_restart(). rcK now writes "reboot" to
+  /proc/diag_lastpanic before it stops any service (other kernels ignore
+  it). Every RTC write now runs the vendor sequence (rtc-ingenic.c
+  ingenic_rtc_writel(): WRDY, unlock, WRDY, WEN, WRDY, write, WRDY) and
+  never writes while WRDY is low; the #952 pre-armed WEN lost 2162 of
+  6217 alive words in 19 h. reached_restart stays 0 on a plain reboot
+  (the RTC is stopped by then); `reboot -f` keeps the kernel path.
+
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
   soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.
   Measured on the Cinnado D1 T41NQ: WEN clears after every RTC write, the

@@ -40,13 +40,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   (the RTC is stopped by then); `reboot -f` keeps the kernel path.
 - T32 kernel 3.10.14 (t32.generic.config, Lu-Fi/openimp#1025): enable
   CONFIG_JZ_AES and CONFIG_JZ_DES, so the image has /dev/aes and
-  /dev/jz-des (QEMU -M ingenic-t32 boot: both misc nodes present). NOTE:
-  beyond vendor and not yet mergeable: the OEM PRJ007 kernel has NO AES/DES
-  driver (the `jz-aes`/`jz-des` strings are only the platform device names,
-  present in every build; no driver strings, no ko). The in-tree drivers
-  also ask for clocks "aes"/"des" while the PRJ007 clock table names them
-  "gate_aes"/"gate_des" (probe logs "clk get failed", engine gate is never
-  enabled). Needs a user decision and the clock fix before a merge.
+  /dev/jz-des. soc/t32/0012 (applied where KERNEL_SOC is t32, i.e. the
+  PRJ007 vendor tree T32-2.1.0-3.10.14) lets the drivers fall back to the PRJ007 clock names "gate_aes" /
+  "gate_des" (clk.h CLK_NAME_AES/DES; the drivers asked for "aes"/"des",
+  clk_get failed and the engine gate was never enabled). Beyond vendor:
+  the OEM PRJ007 kernel has no AES/DES driver (the `jz-aes`/`jz-des`
+  strings are only platform device names); user OK 2026-11-30. QEMU
+  checked; the device test on the T32 is still owed.
 
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
   soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.

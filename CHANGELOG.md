@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T33L (jzt33l_d61_t33l_cv2005_eth, Lu-Fi/openimp#925): the user overlay
+  ships the vendor cv2005 sensor ko patched by open-tx-isp
+  tools/patch_cv2005_again.py (again codes 0x0d-0x0f in SDK 2.1.0 order;
+  README says how). Device sweep on the T33L: requests 1080/1084/1088
+  (x1024) -> codes 0x0d/0x0e/0x0f patched, 0x0f/0x0d/0x0e vendor. Beyond
+  vendor, user OK 2026-11-30.
+
 - kernel 5.15.170 rmem (/dev/rmem flush ioctl, Lu-Fi/openimp#1010): the
   #996 range/direction check ported to the 5.15 driver from 0001
   (5.15.170/0010, mmap_read_lock variant): bad user address -EFAULT

@@ -84,6 +84,11 @@ What is deliberately empty or open:
 - Sensor module and IQ bins: the pinned `ingenic-sdk` has no T33 tree and the
   PRJ008 IQ bins are vendor files. The vendor `sensor_cv2005_t33.ko` and the
   `cv2005-PRJ008-*.bin` files must come from a local user overlay.
+  Patch the vendor ko (H20260509c, md5 6351e2d9) with open-tx-isp
+  `tools/patch_cv2005_again.py IN.ko OUT.ko` before it goes into the overlay
+  (md5 49bde23e): it puts the again codes 0x0d-0x0f back in the SDK 2.1.0
+  order (the vendor table gives a non-monotonic gain step at 1.05-1.06x;
+  Lu-Fi/openimp#925, beyond vendor, user OK 2026-11-30).
 - Streamer: timps (the fleet's open-stack streamer) since 2026-11-14 (#511).
   The local overlay supplies `/etc/timps.conf` with `sensor.model = cv2005`,
   `sensor.i2c_addr = 0x35`, 1920x1080@25 (the open sinfo does not fill

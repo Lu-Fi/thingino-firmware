@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- kernel 5.15.170 rmem (/dev/rmem flush ioctl, Lu-Fi/openimp#1010): the
+  #996 range/direction check ported to the 5.15 driver from 0001
+  (5.15.170/0010, mmap_read_lock variant): bad user address -EFAULT
+  instead of an oops, unknown direction -EINVAL, len 0 no-op, flush
+  clamped to the accessible mappings. Compile-checked only.
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
   soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.
   Measured on the Cinnado D1 T41NQ: WEN clears after every RTC write, the

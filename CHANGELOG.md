@@ -9,6 +9,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   (5.15.170/0010, mmap_read_lock variant): bad user address -EFAULT
   instead of an oops, unknown direction -EINVAL, len 0 no-op, flush
   clamped to the accessible mappings. Compile-checked only.
+- A1 kernel rmem (/dev/rmem flush ioctl, Lu-Fi/openimp#1037): the A1
+  driver turned the caller's physical address into a VA of the last rmem
+  mmap of any process without a range check (oops on a bad address, BUG()
+  on dir 3+ / len 0). thingino.mk sets KERNEL_SOC := a1 for the a1 git tree
+  and soc/a1/0001 translates the address through the caller's own rmem
+  mappings, clamps to the mapping, -EFAULT / -EINVAL otherwise. Valid
+  vendor libimp flushes unchanged. Compile-checked only (no A1 camera).
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
   soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.
   Measured on the Cinnado D1 T41NQ: WEN clears after every RTC write, the

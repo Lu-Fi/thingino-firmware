@@ -38,6 +38,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   never writes while WRDY is low; the #952 pre-armed WEN lost 2162 of
   6217 alive words in 19 h. reached_restart stays 0 on a plain reboot
   (the RTC is stopped by then); `reboot -f` keeps the kernel path.
+- T32 kernel 3.10.14 (t32.generic.config, Lu-Fi/openimp#1025): enable
+  CONFIG_JZ_AES and CONFIG_JZ_DES like the OEM PRJ007 kernel (strings
+  `jz-aes`/`jz-des` in the vendor uImage). The image now registers the
+  platform devices (board_base.c) and has /dev/aes and /dev/jz-des, so
+  SU_CIPHER / IMP AES/DES reach the hardware engine instead of failing at
+  open(). No RSA driver (the OEM kernel has none either).
 
 - T41 kernel 4.4.94 reset diagnostics (BR2_THINGINO_DIAG_LASTPANIC,
   soc/t41/0003, Lu-Fi/openimp#952): the RTCSAR last-panic record now lands.

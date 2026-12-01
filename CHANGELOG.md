@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- ingenic-system-libs-neo: pin bumped to our fork aperto 5a8e95d (Lu-Fi/openimp#1003):
+  SU_LED_Command only falls back to the sysfs GPIO <ledNum> flow on T40 (device-tree compatible
+  "ingenic,t40"); on every other SoC a missing /proc/board/power/led<N> returns -1 without
+  exporting or driving any GPIO, like the vendor libsysutils (T32 PRJ007, T33L checked on the
+  device with an open-logging shim).
+
 - Broken user config now warns in the build log (Lu-Fi/openimp#1101): `jct import` (thingino-jct
   v1.2.1, upstream design in src/json_parse.c parse_json_file) prints "Error: Failed to parse
   JSON" but merges an empty object and exits 0, so the `|| printf WARNING` in thingino-core.mk

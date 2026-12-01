@@ -11,6 +11,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   REF_CLK, synopGMAC_reset timed out (DmaBusMode 0x00020101) and eth0 was missing. Device: the
   same pulse by hand (U-Boot `gpio clear/set 58`, or Linux gpio 58) brought the link back at
   100/full with a completing DMA reset.
+- Config layer fork sync (Lu-Fi/openimp#1087): merged upstream aperto (thingino-config builds
+  the runtime /etc/thingino.json view in /run and bind-mounts it over /etc). Before, the merged
+  view was written into the overlayfs upper dir behind the live mount, so a `jct
+  /etc/thingino.json set` stayed invisible through /etc until a reboot. Merge conflict in
+  thingino-core.mk resolved by keeping the upstream MTD user-delta split and our build WARNING
+  on a failed user-config import in both branches.
 
 - SecuPlug SP1 T10L (jxh42) ispmem 8 -> 4 MiB (Lu-Fi/openimp#1096, beyond vendor, user OK
   2026-12-01): the T10 tuning node reserves vi_max_width x vi_max_height x 4 bytes each for

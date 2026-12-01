@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T32 PRJ007 3.10.14 on aperto (Lu-Fi/openimp#1074): KERNEL_VERSION 3.10.14 on T32 now uses
+  the vendor tree (thingino-linux T32-2.1.0-3.10.14, KERNEL_SOC t32) instead of the kernel.org
+  tarball, which has no soc-PRJ007 and fell back to SOC_M200. Brought over from the
+  t32-proofs1128 line: soc/t32 kernel patches 0001-0011 (toolchain fixes, overlayfs, GMAC
+  50 MHz, YT8512 RMII, oss3 PRJ007 audio.ko, ipu v13 clock balance), the
+  prj007_t32nq_gc4653_eth profile, audio/kopt wiring. timps stays on the aperto pin (v1.13.1),
+  openimp.mk keeps the aperto T32/T33 rules. Verified: full PRJ007 build (CONFIG_SOC_PRJ007=y)
+  and QEMU -M ingenic-t32 boot to login, tx_isp_t32 + audio loaded, timpsd started, 0 oops.
+
 - T41 /proc/diag_lastpanic (Lu-Fi/openimp#1076): after a reset with only an alive word in
   RTCSAR, `wdt_starved` is now 1 (the word was already about a watchdog timeout old) or -1
   (unknown: the word landed earlier; on boards without a 32 kHz RTC crystal most alive writes

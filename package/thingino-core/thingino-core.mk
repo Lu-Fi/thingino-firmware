@@ -33,13 +33,18 @@ define THINGINO_CORE_MERGE_THINGINO_JSON
 	# A failing import used to vanish into `|| true`, and so did the reason a
 	# user setting never reached the image. Report it; do not abort the build
 	# over one bad user file, but never stay silent about it either.
+	# jct import exits 0 on a source file that does not parse (it prints
+	# "Error: Failed to parse JSON" and merges an empty object), so any
+	# "Error:" on stderr counts as a failure, not only the exit code.
 	# MMC roots have no /rom to layer over, so the user layers stay part of
 	# the single image file. MTD roots get /etc/thingino.user.json instead.
 	if [ "$(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT)" = "y" ]; then \
 		for USER_CONFIG in $(THINGINO_USER_JSON_FILES); do \
 			[ -s "$$USER_CONFIG" ] || continue; \
-			$(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$USER_CONFIG" \
-				|| printf "thingino-core: WARNING: import of %s FAILED - its settings are not in the image\n" "$$USER_CONFIG" 1>&2; \
+			JCT_ERR=$$($(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$USER_CONFIG" 2>&1 >/dev/null); \
+			if [ $$? -ne 0 ] || printf '%s' "$$JCT_ERR" | grep -q 'Error:'; then \
+				printf "thingino-core: WARNING: import of %s FAILED (%s) - its settings are not in the image\n" "$$USER_CONFIG" "$$JCT_ERR" 1>&2; \
+			fi; \
 		done; \
 	else \
 		USER_DELTA="$(TARGET_DIR)/etc/thingino.user.json"; \
@@ -49,8 +54,10 @@ define THINGINO_CORE_MERGE_THINGINO_JSON
 			cp "$(THINGINO_CORE_OUTPUT_FILE)" "$$TMP"; \
 			for USER_CONFIG in $(THINGINO_USER_JSON_FILES); do \
 				[ -s "$$USER_CONFIG" ] || continue; \
-				$(HOST_DIR)/bin/jct "$$TMP" import "$$USER_CONFIG" >/dev/null \
-					|| printf "thingino-core: WARNING: import of %s FAILED - its settings are not in the image\n" "$$USER_CONFIG" 1>&2; \
+				JCT_ERR=$$($(HOST_DIR)/bin/jct "$$TMP" import "$$USER_CONFIG" 2>&1 >/dev/null); \
+				if [ $$? -ne 0 ] || printf '%s' "$$JCT_ERR" | grep -q 'Error:'; then \
+					printf "thingino-core: WARNING: import of %s FAILED (%s) - its settings are not in the image\n" "$$USER_CONFIG" "$$JCT_ERR" 1>&2; \
+				fi; \
 			done; \
 			if $(HOST_DIR)/bin/jct "$$TMP" export "$(THINGINO_CORE_OUTPUT_FILE)" >"$$USER_DELTA" 2>/dev/null && \
 			   [ -s "$$USER_DELTA" ] && [ "$$(cat "$$USER_DELTA")" != "{}" ]; then \

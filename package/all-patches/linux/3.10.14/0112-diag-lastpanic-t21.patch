@@ -9,7 +9,114 @@ T21 (panic, oops with panic_on_oops, hung task panic, reboot(2)) shows
 only "CPU0 RESET ERROR PC:<__delay>" after the reset, which is what the
 two silent resets of #1083 left behind.
 
+T21-specific findings on the PC420 (.27, 2026-12-01):
+- RTCCR.WRDY is set at boot, but after the WENR unlock it never comes
+  back and RTCSR does not count, so RTCSAR cannot be written: the boot
+  clear fails and a stale word was decoded as a record on every boot.
+  A failed boot-time clear now marks the RTC channel stuck (record none,
+  no further RTC writes).
+- ErrorEPC after the WDT reset can be the delay slot (sled A + 4), which
+  shifted the second comm char by one. Class "other" sleds use 8-byte
+  steps on the T21 (3-bit reason, selftest stored as 0).
+
 Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-01 10:24:48.400710089 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-01 10:25:01.711665851 +0100
+@@ -108,6 +108,7 @@
+ 	u32 rtcsar_late, rtccr_late;			/* core_initcall time */
+ 	int clr_rc;
+ 	u32 clr_rb;
++	int rtc_stuck;	/* boot-time clear failed: RTCSAR is not writable, its word is stale */
+ } boot;
+ 
+ /* status of the last RTC write attempt (shown in /proc, no console needed) */
+@@ -396,6 +397,20 @@
+ #define SL_OTHER	0x1800000
+ #define SL_END		0x1c00000	/* low ramoops window starts here */
+ #define SL_INSN_B	0x1000ffff	/* b . (beq $0,$0,-1) */
++/*
++ * T21 (#1083, PC420 .27 2026-12-01): the WDT reset can leave ErrorEPC on the
++ * delay slot (sled A + 4; also seen as __delay+4 after stock restarts), so a
++ * 4-byte step is ambiguous there. Class "other" uses 8-byte steps with a
++ * 3-bit reason (selftest 8 stored as 0). Oops/lockup locations keep 4-byte
++ * steps and may read one instruction late on the T21.
++ */
++#ifdef CONFIG_SOC_T21
++#define SL_OSHIFT	3
++#define SL_RMASK	0x7
++#else
++#define SL_OSHIFT	2
++#define SL_RMASK	0xf
++#endif
+ 
+ static u32 sled_phys(void)
+ {
+@@ -408,8 +423,8 @@
+ 	up = rec.up_s < 600 ? 0 : rec.up_s < 3600 ? 1 : rec.up_s < 86400 ? 2 : 3;
+ 	c0 = rec.cm[0] & 0x7f;
+ 	c1 = rec.cm[1] & 0x7f;
+-	q = ((rec.reason & 0xf) << 16) | (up << 14) | (c0 << 7) | c1;
+-	return SL_OTHER + (q << 2);
++	q = ((rec.reason & SL_RMASK) << 16) | (up << 14) | (c0 << 7) | c1;
++	return SL_OTHER + (q << SL_OSHIFT);
+ }
+ 
+ /* never returns: the CPU spins at kseg1 | phys until the armed WDT resets it */
+@@ -459,7 +474,7 @@
+ static void sled_show(struct seq_file *m, u32 errorepc)
+ {
+ 	static const char *const upq[4] = { "<10m", "10m-1h", "1h-24h", ">=24h" };
+-	u32 p = errorepc & 0x1fffffff, a, q;
++	u32 p = errorepc & 0x1fffffff, a, q, r;
+ 	char c[3];
+ 
+ 	if ((errorepc & 0xe0000000) != 0xa0000000 || p >= SL_END || (p & 3)) {
+@@ -474,14 +489,17 @@
+ 		seq_printf(m, "sled class=%s loc=0x%08x\nsled loc %pS\n", sled_class(p), a, (void *)a);
+ 		return;
+ 	}
+-	q = (p - SL_OTHER) >> 2;
++	q = (p - SL_OTHER) >> SL_OSHIFT;
++	r = (q >> 16) & SL_RMASK;
++	if (SL_RMASK == 0x7 && r == 0)
++		r = R_SELFTEST;
+ 	c[0] = (q >> 7) & 0x7f;
+ 	c[1] = q & 0x7f;
+ 	c[2] = 0;
+ 	if (c[0] && (c[0] < 0x20 || c[0] == '"' || c[0] == 0x7f)) c[0] = '.';
+ 	if (c[1] && (c[1] < 0x20 || c[1] == '"' || c[1] == 0x7f)) c[1] = '.';
+ 	seq_printf(m, "sled class=other reason=%s uptime=%s comm2=\"%s\"\n",
+-		   reason_name[(q >> 16) & 0xf] ? reason_name[(q >> 16) & 0xf] : "?",
++		   reason_name[r] ? reason_name[r] : "?",
+ 		   upq[(q >> 14) & 3], c);
+ }
+ #endif
+@@ -554,6 +572,10 @@
+ #ifdef CONFIG_JZ_DIAG_EPC_SLED
+ 	sled_show(m, boot.errorepc);
+ #endif
++	if (boot.rtc_stuck) {
++		seq_printf(m, "record none (rtc not writable: rtcsar 0x%08x is stale)\n", w);
++		return 0;
++	}
+ 	if (!valid) {
+ 		seq_printf(m, "record none\n");
+ 		return 0;
+@@ -657,6 +679,13 @@
+ 	if (rtc_present && boot.rtcsar_late) {
+ 		boot.clr_rc = rtc_write(D_RTCSAR, 0);
+ 		boot.clr_rb = DREG(D_RTCSAR);
++		/* T21 PC420 (#1083): RTCCR.WRDY is set at boot, but after the
++		 * WENR unlock it never returns (RTCSR does not count), so no
++		 * write lands and the old word would be decoded on every boot */
++		if (boot.clr_rc) {
++			boot.rtc_stuck = 1;
++			rtc_present = 0;
++		}
+ 	}
+ 	register_die_notifier(&diag_die_nb);
+ 	atomic_notifier_chain_register(&panic_notifier_list, &diag_panic_nb);
 diff -urN a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
 --- a/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.833529993 +0100
 +++ b/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.849509370 +0100

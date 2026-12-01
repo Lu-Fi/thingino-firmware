@@ -43,6 +43,10 @@ patch soc/t32/0009 programs the PHY like U-Boot's yt8512_config (ext 0x4000
 Rmii_en|RX_DV_sel, ext 0x50 bit 6 set, soft reset); the stock driver cleared
 bit 6. CONFIG_JZGPIO_PHY_RESET is off on T32 (thingino-kopt): the SDK default
 pulses PB26, the vendor kernel and U-Boot use no reset line.
+After a warm reboot the PHY kept its state and gave no REF_CLK (GMAC DMA reset
+timeout, no eth0, openimp #1071); kernel patch soc/t32/0013 now pulses PB26
+(active low, 10 ms + 80 ms) before the GMAC reset, as the vendor SDK 4.4 DTS
+does on these boards (mac0 ingenic,rst-gpio PB26, rst-ms 10).
 The vendor firmware sets no fixed MAC (NetWork.json has none; its script
 falls back to a random one). The local overlay sets ethaddr / eth.mac.
 

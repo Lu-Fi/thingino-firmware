@@ -4,6 +4,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 /proc/diag_lastpanic (Lu-Fi/openimp#1076): after a reset with only an alive word in
+  RTCSAR, `wdt_starved` is now 1 (the word was already about a watchdog timeout old) or -1
+  (unknown: the word landed earlier; on boards without a 32 kHz RTC crystal most alive writes
+  fail, 1697 of 1781 on the Cinnado T41NQ, so the last landed word can be ~40 s older than the
+  bite). It was 0 ("not starved") in that case, which is never right: a reset after an alive
+  word is no clean restart. S02resetcause comment updated. Compile-checked (4.4.94 T41 build);
+  device check with the next T41 image.
+
 - ingenic-system-libs-neo: pin bumped to our fork aperto abc4450
   (Lu-Fi/openimp#909): SU_Key_EnableEvent/DisableEvent no longer report
   success for a disabled_keys store the kernel dropped (empty list is now

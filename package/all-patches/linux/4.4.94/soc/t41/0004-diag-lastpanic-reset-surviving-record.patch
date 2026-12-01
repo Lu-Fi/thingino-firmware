@@ -75,7 +75,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  			printk("set RECOVERY_SIGNATURE\n");
 --- /dev/null
 +++ b/arch/mips/xburst2/common/diag_lastpanic.c
-@@ -0,0 +1,825 @@
+@@ -0,0 +1,830 @@
 +/*
 + * Reset-surviving record of the last kernel death (diagnostics only,
 + * CONFIG_JZ_DIAG_LASTPANIC, T41 kernel 4.4.94, Lu-Fi/openimp#952).
@@ -695,10 +695,15 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +		if (reason == R_ALIVE) {
 +			u32 age = (w >> 12) & 0xfff, tmo = w & 0xfff;
 +
-+			/* no death record: the last alive word before the reset */
++			/* no death record: the last alive word before the reset.
++			 * wdt_starved 1: that word was already about a timeout
++			 * old. -1 (unknown): it was younger, so it cannot tell;
++			 * later alive writes may have failed (T41 without RTC
++			 * crystal: most do, #1076). Never 0: a reset after an
++			 * alive word was no clean restart. */
 +			seq_printf(m, "alive uptime=%s wdt_ping_age_s=%u wdt_timeout_s=%u wdt_starved=%d\n",
 +				   up_name[(w >> 24) & 7], age, tmo,
-+				   tmo && age != 0xfff && age + 10 >= tmo);
++				   tmo && age != 0xfff && age + 10 >= tmo ? 1 : -1);
 +		}
 +	}
 +	return 0;

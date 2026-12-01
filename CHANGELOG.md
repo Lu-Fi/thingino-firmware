@@ -4,6 +4,16 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- SecuPlug SP1 T10L (jxh42) ispmem 8 -> 4 MiB (Lu-Fi/openimp#1096, beyond vendor, user OK
+  2026-12-01): the T10 tuning node reserves vi_max_width x vi_max_height x 4 bytes each for
+  temper (3DNR) and WDR. jxh42 reports vi_max 1280x720 (sensor driver common/sensor/t10/jxh42.c
+  sets vi_max from its only window), so temper needs 3.52 MiB; the WDR half was never used: the
+  sensor has no WDR mode, and neither timps nor OpenIMP (IMP_ISP_Tuning_SetWDRAttr, only the
+  apitest calls it) enables WDR on T10. BR2_THINGINO_ISPMEM_MB=4 gives 4 MiB back to Linux
+  (mem=42M -> 46M); WDR now answers -EPERM with the ispmem shortfall warning, as the vendor
+  module does with 4 MiB. QEMU: boot, 3DNR (temper) buffer still allocated, stream, 0 oops.
+  Device proof owed on .31 after the soak.
+
 - T32 PRJ007 3.10.14 on aperto (Lu-Fi/openimp#1074): KERNEL_VERSION 3.10.14 on T32 now uses
   the vendor tree (thingino-linux T32-2.1.0-3.10.14, KERNEL_SOC t32) instead of the kernel.org
   tarball, which has no soc-PRJ007 and fell back to SOC_M200. Brought over from the

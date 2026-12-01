@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- ingenic-system-libs-neo: pin bumped to our fork aperto abc4450
+  (Lu-Fi/openimp#909): SU_Key_EnableEvent/DisableEvent no longer report
+  success for a disabled_keys store the kernel dropped (empty list is now
+  written as "\n" instead of a zero-length write; a refused store re-reads
+  the kernel state) and the key list is parsed as a bitmap list ("28-29").
+  User decision 2026-12-01: use our fork, upstream neo PR 2 stays open.
+
 - Fork sync 2026-11-30: merged upstream aperto 114549b7b (44 commits:
   thingino.json split into image config + user delta, firstboot backup
   wipe, raptor sync, wifi shared GMAC, merged rmem flush checks #2306/

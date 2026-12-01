@@ -847,7 +847,10 @@ static int cmd_wakes(void)
 
 static int cmd_powerlog(void)
 {
-	static const char *const tn[] = { "?", "boot", "low", "SHUTDOWN" };
+	static const char *const tn[] = { "?", "boot", "low", "SHUTDOWN", "usb" };
+	/* boot record byte 16 (ap33): why the XR871 booted */
+	static const char *const rn[] = { "?", "power on", "reset (watchdog/pin)",
+					  "reset during boot", "reboot" };
 	const uint8_t *r = rep.p;
 	unsigned n, k;
 
@@ -863,16 +866,23 @@ static int cmd_powerlog(void)
 	out("power log in XR871 flash, survives power cuts (newest first, %u):", n);
 	for (k = 0; k < n; k++, r += 32) {
 		unsigned t = r[8], soc = r[9], mv = r[10] | r[11] << 8;
-		char b[24];
+		char b[24], x[64];
 
 		if (soc == 0xff)
 			snprintf(b, sizeof(b), "?");
 		else
 			snprintf(b, sizeof(b), "%u %%, %u mV", soc, mv);
-		out("#%-5lu %-8s up %7lu s  battery %-15s usb %-3s low %u  wakes %lu sleeps %lu  last wake 0x%03x",
-		    (unsigned long)rd32(r + 4), t < 4 ? tn[t] : "?", (unsigned long)rd32(r + 12), b,
+		if (t == 1)	/* boot: wakes/sleeps are 0, bytes 16..19 = reset cause */
+			snprintf(x, sizeof(x), "cause %s%s%.0u%s boot %u",
+				 r[16] < 5 ? rn[r[16]] : "?", r[17] ? ", fault exc " : "",
+				 r[17], r[17] ? "," : "", r[18] | r[19] << 8);
+		else
+			snprintf(x, sizeof(x), "wakes %lu sleeps %lu",
+				 (unsigned long)rd32(r + 16), (unsigned long)rd32(r + 20));
+		out("#%-5lu %-8s up %7lu s  battery %-15s usb %-3s low %u  %s  last wake 0x%03x",
+		    (unsigned long)rd32(r + 4), t < 5 ? tn[t] : "?", (unsigned long)rd32(r + 12), b,
 		    r[24] == 0xff ? "?" : r[24] ? "yes" : "no", r[25] == 0xff ? 99 : r[25],
-		    (unsigned long)rd32(r + 16), (unsigned long)rd32(r + 20), r[28] | r[29] << 8);
+		    x, r[28] | r[29] << 8);
 	}
 	return 0;
 }

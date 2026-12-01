@@ -1,0 +1,55 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: T21 restart hooks (Lu-Fi/openimp#1083)
+
+The T21 restart path (soc-t21 jz_wdt_restart: wdt_start_count(4) +
+mdelay(200)) is the same as on the T23/T31, so the reset-surviving
+record (RTC RTCSAR, patch 0107) and the reset-PC sled (patch 0108) can
+be used there too. Without them every kernel-initiated restart on the
+T21 (panic, oops with panic_on_oops, hung task panic, reboot(2)) shows
+only "CPU0 RESET ERROR PC:<__delay>" after the reset, which is what the
+two silent resets of #1083 left behind.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+--- a/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.833529993 +0100
++++ b/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.849509370 +0100
+@@ -137,7 +137,7 @@
+ 	default n
+ 
+ config JZ_DIAG_LASTPANIC
+-	depends on MACH_XBURST && (SOC_T23 || SOC_T31)
++	depends on MACH_XBURST && (SOC_T21 || SOC_T23 || SOC_T31)
+ 	bool "keep the last panic/oops/restart location over the WDT reset (diagnostics)"
+ 	default n
+ 	help
+diff -urN a/arch/mips/xburst/soc-t21/common/reset.c b/arch/mips/xburst/soc-t21/common/reset.c
+--- a/arch/mips/xburst/soc-t21/common/reset.c	2026-12-01 08:16:19.832185812 +0100
++++ b/arch/mips/xburst/soc-t21/common/reset.c	2026-12-01 08:16:19.849443724 +0100
+@@ -123,6 +123,13 @@
+ 		printk("We should NOT come here.%08x\n",inl(RTC_IOBASE + RTC_HCR));
+ }
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++extern void diag_lastpanic_commit(void);
++#endif
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++extern void diag_lastpanic_sled(void);
++#endif
++
+ void jz_wdt_restart(char *command)
+ {
+ 	printk("Restarting after 4 ms\n");
+@@ -144,7 +151,13 @@
+ #endif
+ 	}
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	diag_lastpanic_commit();
++#endif
+ 	wdt_start_count(4);
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++	diag_lastpanic_sled();	/* returns only without a safe target */
++#endif
+ 	mdelay(200);
+ 	while(1)
+ 		printk("check wdt.\n");

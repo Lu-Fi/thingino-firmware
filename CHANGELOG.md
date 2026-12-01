@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Broken user config now warns in the build log (Lu-Fi/openimp#1101): `jct import` (thingino-jct
+  v1.2.1, upstream design in src/json_parse.c parse_json_file) prints "Error: Failed to parse
+  JSON" but merges an empty object and exits 0, so the `|| printf WARNING` in thingino-core.mk
+  never fired. Both user-config paths (MMC image file, MTD user delta) now treat any "Error:" on
+  the import's stderr as a failure and print the WARNING with jct's message. Host test: a hook
+  harness with one valid and one '{bad' user json warns for the bad one only, in both paths.
+
 - T32 PRJ007 Ethernet after a warm reboot (Lu-Fi/openimp#1071): kernel soc/t32 patch 0013
   pulses the PHY reset line PB26 (low 10 ms, 80 ms settle) in jz_mii_bus_probe before the GMAC
   DMA reset, like the vendor SDK 4.4 kernel on the same boards (mac0 ingenic,rst-gpio PB26

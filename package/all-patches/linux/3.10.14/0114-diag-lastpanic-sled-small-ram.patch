@@ -1,0 +1,73 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: keep class "other" sleds inside a small Linux RAM (Lu-Fi/openimp#1145)
+
+On the OKAM QC3 T23DL (mem=25M, Linux RAM ends at 0x1900000) the class
+"other" sleds of the T23/T31 layout (SL_OTHER 0x1800000 + ((reason << 16
+| uptime << 14 | comm2) << 2)) lie above the RAM for every reason >=
+lockup (reboot "re" -> 0x194e594), so diag_lastpanic_sled() fell back to
+the stock restart and a planned reboot, a kernel restart or a lockup
+without a location left no cause (the RTC is not usable on that board).
+
+When the Linux RAM ends below SL_END, class "other" now drops the uptime
+bucket and stores the 4-bit reason at bit 14: the window becomes
+0x1800000..0x188fffc. The layout is chosen from max_low_pfn (mem=), so
+the boot after the reset decodes with the same layout. Boards with more
+RAM keep the old layout and the uptime bucket.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 21:00:26.398865906 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 21:00:26.417866112 +0100
+@@ -422,6 +422,22 @@
+ #define SL_UP		1
+ #endif
+ 
++/*
++ * #1145 (OKAM QC3, mem=25M): with Linux RAM ending below SL_END the
++ * class "other" sleds of the T23/T31 layout (reason << 16, up to
++ * 0x1bffffc) land above the RAM for reason >= lockup, and
++ * diag_lastpanic_sled() falls back to the stock restart: reboot,
++ * restart and lockup left no cause. On such boards "other" drops the
++ * uptime bucket (reason << 14, 4 bits): the window shrinks to
++ * 0x1800000..0x188fffc, inside a 25 MB Linux RAM. The decision depends
++ * only on mem= (max_low_pfn), so the boot after the reset decodes with
++ * the same layout as long as mem= is unchanged.
++ */
++static int sl_compact(void)
++{
++	return SL_UP && PFN_PHYS(max_low_pfn) < SL_END;
++}
++
+ static u32 sled_phys(void)
+ {
+ 	u32 a = rec.loc, q, up, c0, c1;
+@@ -433,7 +449,10 @@
+ 	up = rec.up_s < 600 ? 0 : rec.up_s < 3600 ? 1 : rec.up_s < 86400 ? 2 : 3;
+ 	c0 = rec.cm[0] & 0x7f;
+ 	c1 = rec.cm[1] & 0x7f;
+-	q = ((rec.reason & SL_RMASK) << SL_RSHIFT) | (SL_UP ? up << 14 : 0) | (c0 << 7) | c1;
++	if (sl_compact())
++		q = ((rec.reason & 0xf) << 14) | (c0 << 7) | c1;
++	else
++		q = ((rec.reason & SL_RMASK) << SL_RSHIFT) | (SL_UP ? up << 14 : 0) | (c0 << 7) | c1;
+ 	return SL_OTHER + (q << SL_OSHIFT);
+ }
+ 
+@@ -500,7 +519,7 @@
+ 		return;
+ 	}
+ 	q = (p - SL_OTHER) >> SL_OSHIFT;
+-	r = (q >> SL_RSHIFT) & SL_RMASK;
++	r = sl_compact() ? (q >> 14) & 0xf : (q >> SL_RSHIFT) & SL_RMASK;
+ 	if (SL_RMASK == 0x7 && r == 0)
+ 		r = R_SELFTEST;
+ 	c[0] = (q >> 7) & 0x7f;
+@@ -510,7 +529,7 @@
+ 	if (c[1] && (c[1] < 0x20 || c[1] == '"' || c[1] == 0x7f)) c[1] = '.';
+ 	seq_printf(m, "sled class=other reason=%s uptime=%s comm2=\"%s\"\n",
+ 		   reason_name[r] ? reason_name[r] : "?",
+-		   SL_UP ? upq[(q >> 14) & 3] : "?", c);
++		   SL_UP && !sl_compact() ? upq[(q >> 14) & 3] : "?", c);
+ }
+ #endif
+ 

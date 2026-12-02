@@ -7,8 +7,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 - Reset-PC sled on small-RAM boards (Lu-Fi/openimp#1145): kernel patch 0114. On the OKAM QC3
   (mem=25M) the class "other" sleds (reboot, restart, lockup without a location) lay above the
   Linux RAM, so the kernel took the stock restart and the reset left no cause. When the Linux RAM
-  ends below 0x1c00000, "other" sleds now drop the uptime bucket and fit into
-  0x1800000..0x188fffc; the layout follows mem= so the next boot decodes it the same way.
+  ends below 0x1c00000, "other" sleds use a compact layout (no uptime bucket, 16-byte steps,
+  4-bit reason, two upper-case 6-bit comm chars) inside 0x1800000..0x188fff0; the layout follows
+  mem= so the next boot decodes it the same way. 16-byte steps because ErrorEPC on the QC3 reads
+  back the sled address + 8 (device: reboot and sysrq-b restart recognised).
 
 - 32 MB low-memory boards keep the agent alive (Lu-Fi/openimp#1143): S95agent starts agentd at
   oom_score_adj 800, so with no WebUI request running the agent listener was the only

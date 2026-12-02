@@ -626,6 +626,8 @@ config BR2_THINGINO_LOWMEM
 	    with oom_score_adj >= 800. Every WebUI CGI raises itself to
 	    800 (a line added to auth.sh at target-finalize), uhttpd
 	    stays <= 0 and wpa_supplicant/dropbear get -500 (S61lowmem),
+	    the agent daemons stay at 0 while agentctl raises itself to
+	    800 (S95agent/agentctl edited at target-finalize, #1143),
 	    so an overloaded board drops a WebUI request instead of
 	    thrashing into a hardware-watchdog reset;
 	  - AIC8800 USB WLAN: 10 message-endpoint RX URBs like the OEM

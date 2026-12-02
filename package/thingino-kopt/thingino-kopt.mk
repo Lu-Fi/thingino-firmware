@@ -889,6 +889,30 @@ define THINGINO_KOPT_LOWMEM_CGI_OOM
 	fi
 endef
 TARGET_FINALIZE_HOOKS += THINGINO_KOPT_LOWMEM_CGI_OOM
+
+# The agent listener is a resident daemon like uhttpd, but S95agent puts it
+# at oom_score_adj 800: with no WebUI request running it was the only
+# low-memory-killer candidate and was killed for good (no respawn) during a
+# short page-cache dip on the 32 MB QC3 (Lu-Fi/openimp#1143: cache 3564 kB
+# vs limit 3584 kB at a day/night switch, 188 kB freed). Keep the agent
+# daemons (agentd, listener, tls-proxy) at 0 like uhttpd; the per-request
+# work (agentctl and its helpers, WebUI CGIs via auth.sh) still raises
+# itself to 800, so the killer drops a request, never the agent.
+define THINGINO_KOPT_LOWMEM_AGENT_OOM
+	if [ -f $(TARGET_DIR)/etc/init.d/S95agent ] && \
+	   ! grep -q 'lowmem_agent_oom' $(TARGET_DIR)/etc/init.d/S95agent; then \
+		sed -i '/^echo 800 >\/proc\/self\/oom_score_adj/a # lowmem_agent_oom (BR2_THINGINO_LOWMEM, Lu-Fi/openimp#1143)\n[ -f /etc/lowmem ] \&\& echo 0 >/proc/self/oom_score_adj 2>/dev/null' \
+			$(TARGET_DIR)/etc/init.d/S95agent; \
+		grep -q 'lowmem_agent_oom' $(TARGET_DIR)/etc/init.d/S95agent || \
+			echo "WARNING: lowmem_agent_oom not applied to S95agent (Lu-Fi/openimp#1143)"; \
+	fi
+	if [ -f $(TARGET_DIR)/usr/sbin/agentctl ] && \
+	   ! grep -q 'lowmem_agent_oom' $(TARGET_DIR)/usr/sbin/agentctl; then \
+		sed -i '1a # lowmem_agent_oom (BR2_THINGINO_LOWMEM, Lu-Fi/openimp#1143)\n[ -f /etc/lowmem ] \&\& echo 800 > /proc/self/oom_score_adj 2>/dev/null' \
+			$(TARGET_DIR)/usr/sbin/agentctl; \
+	fi
+endef
+TARGET_FINALIZE_HOOKS += THINGINO_KOPT_LOWMEM_AGENT_OOM
 endif
 
 # pstore/ramoops; the RAM carve-out is done by thingino-uboot (ramoops-env.sh).

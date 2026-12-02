@@ -4,6 +4,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- 32 MB low-memory boards keep the agent alive (Lu-Fi/openimp#1143): S95agent starts agentd at
+  oom_score_adj 800, so with no WebUI request running the agent listener was the only
+  low-memory-killer candidate and was killed for good (no respawn) on the OKAM QC3 at a short
+  page-cache dip (cache 3564 kB vs limit 3584 kB during a day/night switch under soak load,
+  188 kB freed). BR2_THINGINO_LOWMEM now keeps the agent daemons at 0 like uhttpd, and agentctl
+  (the per-request shell adapter) raises itself to 800, so the killer drops a request, never the
+  agent (target-finalize edit in thingino-kopt).
+
 - ingenic-system-libs-neo: pin bumped to our fork aperto 5a8e95d (Lu-Fi/openimp#1003):
   SU_LED_Command only falls back to the sysfs GPIO <ledNum> flow on T40 (device-tree compatible
   "ingenic,t40"); on every other SoC a missing /proc/board/power/led<N> returns -1 without

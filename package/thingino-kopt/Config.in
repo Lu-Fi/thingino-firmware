@@ -507,7 +507,8 @@ config BR2_THINGINO_DIAG_RESETCAUSE
 config BR2_THINGINO_DIAG_LASTPANIC
 	bool "Last panic record in reset-surviving registers"
 	depends on BR2_THINGINO_DIAG_RESETCAUSE
-	depends on (KERNEL_VERSION_3 && (BR2_SOC_FAMILY = "t21" || \
+	depends on (KERNEL_VERSION_3 && (BR2_SOC_FAMILY = "t20" || \
+		BR2_SOC_FAMILY = "t21" || \
 		BR2_SOC_FAMILY = "t23" || BR2_SOC_FAMILY = "t31")) || \
 		(KERNEL_VERSION_4 && BR2_SOC_FAMILY = "t41")
 	help
@@ -528,6 +529,9 @@ config BR2_THINGINO_DIAG_LASTPANIC
 	  the soc-t21 restart hooks; RTCSAR and the reset-PC sled as on the
 	  T23/T31.
 
+	  T20 (kernel 3.10.14, Lu-Fi/openimp#1142): kernel patch 0113, the
+	  same hooks as the T21 (identical restart code).
+
 	  KALLSYMS stays off (it changes sizeof(struct module) and breaks
 	  every prebuilt module). Resolve the logged addresses on the host
 	  with nm of the build's vmlinux / System.map.
@@ -535,7 +539,8 @@ config BR2_THINGINO_DIAG_LASTPANIC
 config BR2_THINGINO_DIAG_RESET_SLED
 	bool "Reset PC sled (T23)"
 	depends on BR2_THINGINO_DIAG_LASTPANIC
-	depends on BR2_SOC_FAMILY = "t21" || BR2_SOC_FAMILY = "t23"
+	depends on BR2_SOC_FAMILY = "t20" || BR2_SOC_FAMILY = "t21" || \
+		BR2_SOC_FAMILY = "t23"
 	help
 	  Kernel option JZ_DIAG_EPC_SLED. Before the restart the kernel
 	  jumps into a branch-to-self "sled" at an uncached address that
@@ -546,6 +551,8 @@ config BR2_THINGINO_DIAG_RESET_SLED
 	  Proven on T23N (Galayou Y4, 2026-10-31). The kernel code also
 	  exists for T31 but is not tested there. T21 (Lu-Fi/openimp#1083,
 	  kernel patch 0112): same restart path, sled and RTCSAR record.
+	  T20 (Lu-Fi/openimp#1142, kernel patch 0113): same hooks as the
+	  T21 (identical restart code).
 
 config BR2_THINGINO_DIAG_RAMOOPS
 	bool "pstore/ramoops (kernel log kept over a reset)"

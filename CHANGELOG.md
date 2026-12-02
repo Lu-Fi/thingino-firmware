@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T20 reset diagnostics (Lu-Fi/openimp#1142): kernel patch 0113 adds the diag-lastpanic restart
+  hooks to soc-t20 jz_wdt_restart (identical to the T21 code hooked by 0112), and
+  BR2_THINGINO_DIAG_LASTPANIC / BR2_THINGINO_DIAG_RESET_SLED are selectable for the T20 family.
+  The unplanned Wyze v2 reset of #1142 left only "RESET ERROR PC:<__delay+4>"; with the record in
+  RTC RTCSAR and the reset-PC sled the next one names its class and location. T20 uses the T21 sled
+  layout (16-byte steps for class "other").
+
 - ingenic-system-libs-neo: pin bumped to our fork aperto 5a8e95d (Lu-Fi/openimp#1003):
   SU_LED_Command only falls back to the sysfs GPIO <ledNum> flow on T40 (device-tree compatible
   "ingenic,t40"); on every other SoC a missing /proc/board/power/led<N> returns -1 without

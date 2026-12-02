@@ -65,6 +65,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   the kernel state) and the key list is parsed as a bitmap list ("28-29").
   User decision 2026-12-01: use our fork, upstream neo PR 2 stays open.
 
+- T21 reset diagnostics (Lu-Fi/openimp#1083): BR2_THINGINO_DIAG_LASTPANIC
+  and BR2_THINGINO_DIAG_RESET_SLED are now selectable for the T21
+  (kernel 3.10.14 patch 0112 adds the soc-t21 jz_wdt_restart hooks of
+  0107/0108). The T21 soak resets of #1083 left only "CPU0 RESET ERROR
+  PC:801A33A4" (= __delay inside jz_wdt_restart's mdelay(200), the PC of
+  every kernel-initiated restart: panic, oops, hung task, reboot(2)), so
+  the cause was lost. Diagnostics only, off by default.
 - Fork sync 2026-11-30: merged upstream aperto 114549b7b (44 commits:
   thingino.json split into image config + user delta, firstboot backup
   wipe, raptor sync, wifi shared GMAC, merged rmem flush checks #2306/

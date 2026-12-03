@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Reset cause after a power cycle (Lu-Fi/openimp#1168): `S02resetcause` no longer decodes the RTC
+  word when the CPM RSR shows a power-on reset without the WDT bit (rsr=0x1). The cameras have no
+  RTC backup supply, so RTCSAR (and ErrorEPC) hold power-on garbage; on the Wuuk T31X it reads
+  `0x?bd25e8?`, which the decoder reported as `oops_in_irq epc=0xc1497a10`, `lockup` or `reboot`.
+  Such boots now log `POWERON ... record lost` and are not copied to /opt/diag-lastreset.
+  Host check: `sh package/thingino-kopt/tests/resetcause-summary.sh`.
 - open-tx-isp pinned to Lu-Fi next 419f149ce (openimp #1154): the T31 module now defaults to
   `isp_memopt=0` like the stock tx-isp-t31.ko. No board change needed: 64 MB T31 boards (T31L,
   T31LC, T31N, T31ZL) already get `isp_memopt=1` on the generated `/etc/modules.d/20-isp` line

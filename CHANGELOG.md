@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- openimp pinned to Lu-Fi next 74241c68f (make check green; t31/t40 encoder EP3 HWRC rebuild #604) and open-tx-isp to
+  next 6bdd227ac (OIMP Plus review 2: ae_speed set 1 rise boost cap / hunting guard / reload race fixes, #1166 no
+  __udivdi3 in the T31 module, dn_vis snapshot, default-off review items). T31 box proof of set 1 vs the vendor
+  (openimp #1155/#1156): faster settle on every step, no overshoot, no low-light pumping. Image for the T31 soak (.21).
 - Reset cause after a power cycle (Lu-Fi/openimp#1168): `S02resetcause` no longer decodes the RTC
   word when the CPM RSR shows a power-on reset without the WDT bit (rsr=0x1). The cameras have no
   RTC backup supply, so RTCSAR (and ErrorEPC) hold power-on garbage; on the Wuuk T31X it reads

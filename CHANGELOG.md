@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- open-tx-isp pinned to Lu-Fi next 419f149ce (openimp #1154): the T31 module now defaults to
+  `isp_memopt=0` like the stock tx-isp-t31.ko. No board change needed: 64 MB T31 boards (T31L,
+  T31LC, T31N, T31ZL) already get `isp_memopt=1` on the generated `/etc/modules.d/20-isp` line
+  (`BR2_ISP_MEMOPT_1` is the Config.soc.in default for `BR2_SOC_RAM_MB <= 64`, thingino.mk adds it
+  as a fallback), as the vendor images do; 128 MB boards (T31X, T31A, T31AL) run 0 like the vendor.
+  openimp pinned to next cedd384ff (docs/status only since d9ad8787a).
 - Reset-PC sled on small-RAM boards (Lu-Fi/openimp#1145): kernel patch 0114. On the OKAM QC3
   (mem=25M) the class "other" sleds (reboot, restart, lockup without a location) lay above the
   Linux RAM, so the kernel took the stock restart and the reset left no cause. When the Linux RAM

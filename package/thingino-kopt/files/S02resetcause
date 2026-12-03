@@ -8,6 +8,7 @@
 #   PANIC reason=hung_task|lockup|panic comm="..." [msg="..."] up=<bucket>
 #   RESTART reason=reboot|restart comm="..." up=<bucket>   (clean kernel restart, no panic)
 #   NORECORD rsr=0x...   (no kernel restart before the reset: WDT bite / power loss / hard hang)
+#   POWERON rsr=0x1 ...  (power-on reset: the RTC lost power, its word is garbage and is not decoded, #1168)
 #     T41: + "alive uptime=... wdt_ping_age_s=... wdt_starved=1|-1" (last alive word in RTCSAR; -1 = unknown, the word landed less than a timeout before the bite, #1076) and errorepc1 (CPU1 pc at the reset)
 #  T41 (kernel 4.4.94, #952): record from the RTC RAM (src=rtcram, with ra/sp/badvaddr and
 #  /proc/diag_lastlog = kernel log tail at the oops/panic, logged as "log ..." lines).
@@ -31,6 +32,15 @@ summary() {
 	raw=$(grep '^raw ' "$f")
 	rsr=$(echo "$raw" | sed -n 's/.* rsr=\(0x[0-9a-f]*\).*/\1/p')
 	rec=$(grep '^record ' "$f")
+	# Power-on reset without a WDT bit (rsr=0x1): the board lost power, the RTC domain too
+	# (no backup supply on our cameras), so RTCSAR / RTC RAM / ErrorEPC hold power-on garbage.
+	# #1168: .21 power-on boots read rtcsar 0x?bd25e8? (decoded as oops_in_irq / lockup /
+	# reboot) and errorepc 0xcb?8eb1?; never decode that as a record.
+	r=$((${rsr:-0}))
+	if [ $((r & 1)) -ne 0 ] && [ $((r & 2)) -eq 0 ] && [ -n "$rec" ] && [ "$rec" != "record none" ]; then
+		echo "POWERON rsr=$rsr ($(rsr_txt $r)) record lost (RTC unpowered; $(echo "$raw" | sed -n 's/.*\(rtcsar=0x[0-9a-f]*\).*/\1/p') is the power-on value, not a record): the previous boot ended in a power loss or a hang that needed a power cycle"
+		return
+	fi
 	if [ -z "$rec" ] || [ "$rec" = "record none" ]; then
 		# T41 RTC RAM heartbeat (#952): last alive time + watchdog starvation
 		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f") $(grep -E '^(alive|hb last|errorepc1) ' "$f" | tr '\n' ' ')"
@@ -88,7 +98,7 @@ start)
 	logger -t resetcause "boot up=$(cut -d' ' -f1 /proc/uptime)"
 	report ""
 	# keep the record over the next reboot (only when there is one; rare flash write)
-	if [ -w /opt ] && grep -q '^record reason' $D/lastpanic 2>/dev/null; then
+	if [ -w /opt ] && grep -q '^record reason' $D/lastpanic 2>/dev/null && ! summary $D/lastpanic | grep -q '^POWERON'; then
 		ts=$(date +%Y%m%d%H%M%S 2>/dev/null)
 		mkdir -p /opt/diag-lastreset && cp $D/lastpanic /opt/diag-lastreset/lastpanic-$ts 2>/dev/null
 		[ -s $D/lastlog ] && cp $D/lastlog /opt/diag-lastreset/lastlog-$ts 2>/dev/null

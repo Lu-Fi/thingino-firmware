@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Reset cause after a power cycle (Lu-Fi/openimp#1168): `S02resetcause` no longer decodes the RTC
+  word when the CPM RSR shows a power-on reset without the WDT bit (rsr=0x1). The cameras have no
+  RTC backup supply, so RTCSAR (and ErrorEPC) hold power-on garbage; on the Wuuk T31X it reads
+  `0x?bd25e8?`, which the decoder reported as `oops_in_irq epc=0xc1497a10`, `lockup` or `reboot`.
+  Such boots now log `POWERON ... record lost` and are not copied to /opt/diag-lastreset.
+  Host check: `sh package/thingino-kopt/tests/resetcause-summary.sh`.
 - Reset-PC sled on small-RAM boards (Lu-Fi/openimp#1145): kernel patch 0114. On the OKAM QC3
   (mem=25M) the class "other" sleds (reboot, restart, lockup without a location) lay above the
   Linux RAM, so the kernel took the stock restart and the reset left no cause. When the Linux RAM

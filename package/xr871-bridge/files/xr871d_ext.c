@@ -911,3 +911,198 @@ static int ext_command(char *c)
 	cli_len = 0;
 	return rc;
 }
+
+/* ---- debug channel over the UART link (XR871 service console) ----------
+ *
+ * Opt-in: requests are refused unless DBG_ENABLE exists (a root shell for
+ * whoever reaches the XR871 debug pads otherwise), e.g.
+ *   touch /etc/xr871d.debug        (persists in the overlay)
+ * Idle unless the XR871 asks: no cost at boot. The XR871
+ * service console (debug pads TX/RX) sends 0xdd requests; output comes back
+ * as 0xde frames, which the XR871 prints on its console. Works without the
+ * SPI/WiFi link (only the UART that also carries the heartbeat).
+ *   0xdd param 1: run payload with /bin/sh -c (one at a time, 30 s, 32 KiB)
+ *   0xdd param 2: kernel log forwarding off
+ *   0xdd param 3: forward new kernel messages of level <= 4 (warning)
+ *   0xdd param 4: forward the whole kernel log from boot, then all new lines
+ *   0xdd param 5: abort the running command
+ *   0xde param: bits 0-13 sequence, 0x4000 = kernel log line,
+ *               0x8000 = last chunk of a command (payload "exit N")
+ */
+#define DBG_CHUNK	200
+#define DBG_MAX_OUT	32768
+#define DBG_MAX_MS	30000
+#define DBG_ENABLE	"/etc/xr871d.debug"
+
+static int dbg_fd = -1, kmsg_fd = -1, kmsg_level = 4;
+static pid_t dbg_pid = -1;
+static unsigned dbg_seq, dbg_out_bytes;
+static long long dbg_deadline;
+
+static void dbg_send(uint16_t flags, const void *p, size_t n)
+{
+	send_frame(0xde, (dbg_seq++ & 0x3fff) | flags, p, n);
+}
+
+static void dbg_finish(int killed)
+{
+	char b[48];
+	int st = 0, n;
+
+	if (dbg_fd >= 0) {
+		close(dbg_fd);
+		dbg_fd = -1;
+	}
+	if (dbg_pid > 0) {
+		if (killed)
+			kill(-dbg_pid, SIGKILL);
+		waitpid(dbg_pid, &st, 0);
+		dbg_pid = -1;
+	}
+	n = snprintf(b, sizeof(b), killed ? "exit killed" : "exit %d",
+		     WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+	dbg_send(0x8000, b, n);
+}
+
+static void dbg_exec(const char *cmd, size_t len)
+{
+	char c[MAX_RX_PAYLOAD + 1];
+	int pfd[2];
+
+	if (dbg_pid > 0) {
+		dbg_send(0x8000, "exit busy", 9);
+		return;
+	}
+	if (len > MAX_RX_PAYLOAD)
+		len = MAX_RX_PAYLOAD;
+	memcpy(c, cmd, len);
+	c[len] = 0;
+	if (pipe(pfd) < 0) {
+		dbg_send(0x8000, "exit pipe", 9);
+		return;
+	}
+	logk("debug channel: running a console command");
+	dbg_pid = fork();
+	if (dbg_pid == 0) {
+		int nul = open("/dev/null", O_RDONLY);
+
+		setsid();
+		if (nul >= 0)
+			dup2(nul, 0);
+		dup2(pfd[1], 1);
+		dup2(pfd[1], 2);
+		close(pfd[0]);
+		close(pfd[1]);
+		execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+		_exit(127);
+	}
+	close(pfd[1]);
+	if (dbg_pid < 0) {
+		close(pfd[0]);
+		dbg_send(0x8000, "exit fork", 9);
+		return;
+	}
+	dbg_fd = pfd[0];
+	fcntl(dbg_fd, F_SETFL, O_NONBLOCK);
+	dbg_out_bytes = 0;
+	dbg_deadline = now_ms() + DBG_MAX_MS;
+}
+
+static void dbg_kmsg(int mode)
+{
+	if (kmsg_fd >= 0) {
+		close(kmsg_fd);
+		kmsg_fd = -1;
+	}
+	if (mode == 2)
+		return;
+	kmsg_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK);
+	if (kmsg_fd < 0)
+		return;
+	kmsg_level = mode == 4 ? 7 : 4;
+	if (mode == 3)
+		lseek(kmsg_fd, 0, SEEK_END);	/* only what comes from now on */
+}
+
+static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
+{
+	if (access(DBG_ENABLE, F_OK) != 0) {
+		static const char off[] = "exit disabled (no " DBG_ENABLE ")";
+
+		logk("debug channel: request refused (no " DBG_ENABLE ")");
+		if (param == 1)
+			dbg_send(0x8000, off, sizeof(off) - 1);
+		return;
+	}
+	switch (param) {
+	case 1: dbg_exec((const char *)p, plen); break;
+	case 2: case 3: case 4: dbg_kmsg(param); break;
+	case 5: if (dbg_pid > 0) dbg_finish(1); break;
+	}
+}
+
+static void dbg_fds(fd_set *rf, int *maxfd)
+{
+	if (dbg_fd >= 0) {
+		FD_SET(dbg_fd, rf);
+		if (dbg_fd > *maxfd)
+			*maxfd = dbg_fd;
+	}
+	if (kmsg_fd >= 0) {
+		FD_SET(kmsg_fd, rf);
+		if (kmsg_fd > *maxfd)
+			*maxfd = kmsg_fd;
+	}
+}
+
+static void dbg_poll(fd_set *rf)
+{
+	char b[1024];
+	ssize_t n;
+	int i;
+
+	if (dbg_fd >= 0 && FD_ISSET(dbg_fd, rf)) {
+		/* a few chunks per round: the heartbeat must not starve */
+		for (i = 0; i < 4; i++) {
+			n = read(dbg_fd, b, DBG_CHUNK);
+			if (n > 0) {
+				dbg_out_bytes += n;
+				dbg_send(0, b, n);
+				if (dbg_out_bytes > DBG_MAX_OUT) {
+					dbg_finish(1);
+					break;
+				}
+			} else {
+				if (n == 0 || errno != EAGAIN)
+					dbg_finish(0);
+				break;
+			}
+		}
+	}
+	if (dbg_pid > 0 && now_ms() > dbg_deadline)
+		dbg_finish(1);
+	if (kmsg_fd >= 0 && FD_ISSET(kmsg_fd, rf)) {
+		for (i = 0; i < 8; i++) {
+			char *msg;
+			int lvl;
+
+			n = read(kmsg_fd, b, sizeof(b) - 1);
+			if (n <= 0) {
+				if (n < 0 && errno == EPIPE)
+					continue;	/* overwritten records */
+				break;
+			}
+			b[n] = 0;
+			lvl = atoi(b) & 7;
+			msg = strchr(b, ';');
+			if (!msg || lvl > kmsg_level)
+				continue;
+			msg++;
+			n = strcspn(msg, "\n");
+			if (n > DBG_CHUNK)
+				n = DBG_CHUNK;
+			if (n > 0 && !has_secret_word(msg))
+				dbg_send(0x4000, msg, n);
+		}
+	}
+}

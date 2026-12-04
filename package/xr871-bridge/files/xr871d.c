@@ -100,7 +100,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "0.7"
+#define VERSION "0.9"
 #define WIFI_OP_FILE "/run/xr871d.wifiop"
 #define WIFI_MODE_FILE "/run/xr871d.wifimode"
 #define SCAN_FILE "/run/xr871d.scan"
@@ -341,6 +341,10 @@ static void set_clock_ms(const uint8_t *p)
 	}
 }
 
+static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen);
+static void dbg_fds(fd_set *rf, int *maxfd);
+static void dbg_poll(fd_set *rf);
+
 static void handle_frame(const uint8_t *b, int len)
 {
 	uint8_t cmd = b[6];
@@ -446,6 +450,9 @@ static void handle_frame(const uint8_t *b, int len)
 		logk("XR871: power off in %u ms", param);
 		break;
 	case 0xd5:	/* LED request accepted (param = LED bits): nothing to do */
+		break;
+	case 0xdd:	/* debug channel request from the XR871 console */
+		dbg_request(param, len > HDR_LEN ? b + HDR_LEN : b, len > HDR_LEN ? plen : 0);
 		break;
 	case 0xa4:	/* firmware push to the T30: never accepted here */
 		logk("ignoring XR871 firmware update request");
@@ -1143,7 +1150,7 @@ int main(int argc, char **argv)
 		long now = now_ms();
 		long wait = next_hb - now;
 		uint8_t in[256];
-		int r;
+		int r, maxfd;
 
 		if (first_reply_ms < 0 && next_hello - now < wait)
 			wait = next_hello - now;
@@ -1156,11 +1163,16 @@ int main(int argc, char **argv)
 
 		FD_ZERO(&rf);
 		FD_SET(fd, &rf);
-		if (ctl >= 0)
+		maxfd = fd;
+		if (ctl >= 0) {
 			FD_SET(ctl, &rf);
+			if (ctl > maxfd)
+				maxfd = ctl;
+		}
+		dbg_fds(&rf, &maxfd);
 		tv.tv_sec = wait / 1000;
 		tv.tv_usec = (wait % 1000) * 1000;
-		r = select((ctl > fd ? ctl : fd) + 1, &rf, NULL, NULL, &tv);
+		r = select(maxfd + 1, &rf, NULL, NULL, &tv);
 		if (r > 0 && FD_ISSET(fd, &rf)) {
 			ssize_t n = read(fd, in, sizeof(in));
 			if (n > 0) {
@@ -1172,6 +1184,8 @@ int main(int argc, char **argv)
 		}
 		if (r > 0 && ctl >= 0 && FD_ISSET(ctl, &rf))
 			ctl_input();
+		if (r > 0)
+			dbg_poll(&rf);
 
 		if (want_power >= 0) {
 			logk("requesting power state %d", (int)want_power);

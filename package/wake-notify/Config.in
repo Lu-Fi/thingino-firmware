@@ -23,4 +23,16 @@ config BR2_PACKAGE_WAKE_NOTIFY_REASONS
 	  cold pir key wlan timer). Other wakes, e.g. a network wake for
 	  maintenance, send nothing.
 
+config BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD
+	bool "Hold the first web connections after a wake"
+	default y
+	depends on BR2_PACKAGE_THINGINO_UHTTPD
+	help
+	  A browser wakes the camera, but the web server listens only
+	  ~18 s later; until then the browser's retries back off (up to
+	  31 s between them). webhold listens on ports 80 and 443 right
+	  after the first JPEG, keeps the connections (the browser waits
+	  for its answer) and hands them to uhttpd once it listens (both
+	  share the ports with SO_REUSEPORT, thingino-uhttpd patch 0010).
+
 endif

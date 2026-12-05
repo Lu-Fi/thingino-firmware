@@ -73,7 +73,9 @@ together with the streamer. `/run/fastboot` tells them that the initramfs
 `/overlay`, ... and, last, `/run` into the initramfs they keep as their root.
 
 Users: `xr871-bridge` (xr871d and xr871net, ~1.5 s after power-on instead of
-~4 s) and `wake-notify` (MQTT event and first JPEG after a PIR or key wake).
+~4 s) and `wake-notify` (the network on every wake, an MQTT event and the
+first JPEG after a PIR or key wake, and `webhold`, which holds the first web
+connections until uhttpd listens).
 
 ## Boot time options
 

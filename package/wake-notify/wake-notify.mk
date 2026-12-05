@@ -21,7 +21,17 @@ endif
 define WAKE_NOTIFY_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -Os -Wall -Wextra $(WAKE_NOTIFY_CFLAGS) \
 		-o $(@D)/wakenotify $(@D)/wakenotify.c $(TARGET_LDFLAGS)
+	$(TARGET_CC) $(TARGET_CFLAGS) -Os -Wall -Wextra \
+		-o $(@D)/webhold $(@D)/webhold.c $(TARGET_LDFLAGS)
 endef
+
+# webhold first: it must listen before xr871net brings the WiFi frames in
+ifeq ($(BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD),y)
+define WAKE_NOTIFY_INSTALL_WEB_HOLD
+	$(INSTALL) -D -m 0755 $(@D)/webhold $(TARGET_DIR)/usr/sbin/webhold
+	printf 'run /usr/sbin/webhold\n' >$(TARGET_DIR)/usr/share/thingino-fastboot/fast.d/wake-notify.list
+endef
+endif
 
 # fastinit starts it after the first JPEG; fastcfg keeps the MQTT settings
 # and the last lease in its snapshot (the overlay is not mounted then); the
@@ -31,8 +41,10 @@ define WAKE_NOTIFY_INSTALL_TARGET_CMDS
 	$(INSTALL) -d $(TARGET_DIR)/usr/share/thingino-fastboot/fast.d \
 		$(TARGET_DIR)/usr/share/thingino-fastboot/snapshot.d \
 		$(TARGET_DIR)/usr/share/udhcpc/default.script.d
+	rm -f $(TARGET_DIR)/usr/share/thingino-fastboot/fast.d/wake-notify.list
+	$(WAKE_NOTIFY_INSTALL_WEB_HOLD)
 	echo 'run /usr/sbin/wakenotify' \
-		>$(TARGET_DIR)/usr/share/thingino-fastboot/fast.d/wake-notify.list
+		>>$(TARGET_DIR)/usr/share/thingino-fastboot/fast.d/wake-notify.list
 	printf '/etc/send2.json\n/etc/wakenotify.lease\n' \
 		>$(TARGET_DIR)/usr/share/thingino-fastboot/snapshot.d/wake-notify.list
 	sed 's/@IFACE@/$(WAKE_NOTIFY_IFACE)/' $(@D)/lease-hook \

@@ -13,6 +13,8 @@
 #  T41 (kernel 4.4.94, #952): record from the RTC RAM (src=rtcram, with ra/sp/badvaddr and
 #  /proc/diag_lastlog = kernel log tail at the oops/panic, logged as "log ..." lines).
 #   SLED class=... (reset-PC record, T23: ErrorEPC 0xa0xxxxxx; loc = code address)
+#   SLED class=other reason=panic caller=0x...-0x... text_off=0x... (T21/T20, #1083: 32-byte bucket of the
+#     panic() call site; map text_off with the System.map of the image that crashed, tools/sled_decode.py)
 #  rsr = CPM RSR 0x10000008: bit0 power-on, bit1 WDT, bit3 hibernate (T21 PM; same CPM on T23/T31).
 # The same lines are logged again after 120 s (remote syslog is reachable then, module symbols loaded).
 P=/proc/diag_lastpanic
@@ -32,18 +34,22 @@ summary() {
 	raw=$(grep '^raw ' "$f")
 	rsr=$(echo "$raw" | sed -n 's/.* rsr=\(0x[0-9a-f]*\).*/\1/p')
 	rec=$(grep '^record ' "$f")
+	# "record none (rtc not writable: ...)" (T21/T20 PC420/Wyze, #1083) is no record either;
+	# before this the summary decoded it as "PANIC reason=  up="
+	case "$rec" in "record none"*) norec=1 ;; "") norec=1 ;; *) norec=0 ;; esac
 	# Power-on reset without a WDT bit (rsr=0x1): the board lost power, the RTC domain too
 	# (no backup supply on our cameras), so RTCSAR / RTC RAM / ErrorEPC hold power-on garbage.
 	# #1168: .21 power-on boots read rtcsar 0x?bd25e8? (decoded as oops_in_irq / lockup /
 	# reboot) and errorepc 0xcb?8eb1?; never decode that as a record.
 	r=$((${rsr:-0}))
-	if [ $((r & 1)) -ne 0 ] && [ $((r & 2)) -eq 0 ] && [ -n "$rec" ] && [ "$rec" != "record none" ]; then
+	if [ $((r & 1)) -ne 0 ] && [ $((r & 2)) -eq 0 ] && [ $norec -eq 0 ]; then
 		echo "POWERON rsr=$rsr ($(rsr_txt $r)) record lost (RTC unpowered; $(echo "$raw" | sed -n 's/.*\(rtcsar=0x[0-9a-f]*\).*/\1/p') is the power-on value, not a record): the previous boot ended in a power loss or a hang that needed a power cycle"
 		return
 	fi
-	if [ -z "$rec" ] || [ "$rec" = "record none" ]; then
+	if [ $norec -eq 1 ]; then
 		# T41 RTC RAM heartbeat (#952): last alive time + watchdog starvation
-		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0})) $(grep '^errorepc ' "$f") $(grep -E '^(alive|hb last|errorepc1) ' "$f" | tr '\n' ' ')"
+		stuck=""; [ "$rec" != "${rec#record none (rtc not writable}" ] && stuck=" rtc=not-writable (see the SLED line)"
+		echo "NORECORD rsr=$rsr ($(rsr_txt ${rsr:-0}))$stuck $(grep '^errorepc ' "$f") $(grep -E '^(alive|hb last|errorepc1) ' "$f" | tr '\n' ' ')"
 		return
 	fi
 	reason=$(echo "$rec" | sed -n 's/.* reason=\([a-z_]*\).*/\1/p')
@@ -98,7 +104,8 @@ start)
 	logger -t resetcause "boot up=$(cut -d' ' -f1 /proc/uptime)"
 	report ""
 	# keep the record over the next reboot (only when there is one; rare flash write)
-	if [ -w /opt ] && grep -q '^record reason' $D/lastpanic 2>/dev/null && ! summary $D/lastpanic | grep -q '^POWERON'; then
+	# (also a sled-only death record: T21/T20 with a non-writable RTC, #1083; not planned reboots)
+	if [ -w /opt ] && grep -q -E '^record reason|^sled class=(kernel|module|other reason=(panic|hung|lockup|oops))' $D/lastpanic 2>/dev/null && ! summary $D/lastpanic | grep -q '^POWERON'; then
 		ts=$(date +%Y%m%d%H%M%S 2>/dev/null)
 		mkdir -p /opt/diag-lastreset && cp $D/lastpanic /opt/diag-lastreset/lastpanic-$ts 2>/dev/null
 		[ -s $D/lastlog ] && cp $D/lastlog /opt/diag-lastreset/lastlog-$ts 2>/dev/null

@@ -8,6 +8,17 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   next 6bdd227ac (OIMP Plus review 2: ae_speed set 1 rise boost cap / hunting guard / reload race fixes, #1166 no
   __udivdi3 in the T31 module, dn_vis snapshot, default-off review items). T31 box proof of set 1 vs the vendor
   (openimp #1155/#1156): faster settle on every step, no overshoot, no low-light pumping. Image for the T31 soak (.21).
+- Panic caller in the T21/T20 reset-PC sled (Lu-Fi/openimp#1083): kernel patch 0117. `panic()` hands its
+  return address to the diag code; for a direct panic (no oops / hung task / lockup record before it) with a
+  call site in kernel text the T21/T20 sled uses the free Q bit 17: `(call site - _text) >> 5`, 16-byte steps,
+  so the reset records the 32-byte bucket of the `jal panic` (comm is not stored then; module panics keep the
+  reason/comm form). `/proc/diag_lastpanic` prints `sled class=other reason=panic caller=0x...-0x... text_off=0x...`;
+  map it with the System.map of the image (no KALLSYMS), e.g. openimp `tools/sled_decode.py --map`. Proof on
+  the PC420 T21 (.24, 2026-12-05): `echo panic > /proc/diag_lastpanic` -> `RESET ERROR PC:A1A01A50` ->
+  caller 0x800134a0-0x800134bf = `diag_write+0x128` (the jal at 0x800134b0). T23 and T20 kernel objects
+  compile-checked. `S02resetcause` logs a non-writable RTC (`record none (rtc not writable ...)`) as
+  `NORECORD ... rtc=not-writable` instead of `PANIC reason=  up=`, and keeps sled-only death records in
+  /opt/diag-lastreset; host test `package/thingino-kopt/tests/resetcause-summary.sh` (also run under busybox).
 - Reset cause after a power cycle (Lu-Fi/openimp#1168): `S02resetcause` no longer decodes the RTC
   word when the CPM RSR shows a power-on reset without the WDT bit (rsr=0x1). The cameras have no
   RTC backup supply, so RTCSAR (and ErrorEPC) hold power-on garbage; on the Wuuk T31X it reads

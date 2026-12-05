@@ -6,7 +6,7 @@ against 10.4 s with the plain profile.
 
 ## How it boots
 
-1. Boot ROM, TPL, SPL of gtxaspec/u-boot (T30: the `t30-zrt` series). The SPL
+1. Boot ROM, TPL, SPL of gtxaspec/u-boot (T30: the `t30-zrt-v2` series of Lu-Fi/u-boot). The SPL
    reads the Zeratul tag at 0x40000, loads the LZO kernel and the lzop
    ramdisk from the "fast" partition (quad SPI, write-back cache, data CRC,
    fallback to one data line and to the vendor flash clock) and jumps to
@@ -48,7 +48,6 @@ Everything below keeps the vendor timing unless a camera profile sets it.
 
 | Setting | Where | Effect |
 |---|---|---|
-| `CONFIG_XBURST_ZRT_JUMP_WRITEBACK=y` | `<camera>/uboot.config` | The SPL jumps to Linux with the write-back cache; Linux 3.10 sets `cca=` only at the end of `setup_arch`. |
 | `BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ` | defconfig | Sensor I2C bus clock (e.g. 400). |
 | `reset_ms=`, `init_delay_ms=` | `BR2_SENSOR_1_PARAMS` | T30 IMX307: reset pulse and init table waits (vendor 50 ms / 24 ms). |
 | `csi_reset_us=` | `BR2_ISP_PARAMS` | T30 ISP: the five MIPI PHY/CSI2 reset waits (vendor 10 ms each). |

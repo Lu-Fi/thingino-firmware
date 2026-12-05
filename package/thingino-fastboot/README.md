@@ -42,6 +42,35 @@ The overlay is not mounted when timpsd starts. `fastcfg save` writes
 boot (`S96fastcfg`) and before the XR871 standby (`xr871-bridge`). Without a
 valid snapshot fastinit uses the copies built into the ramdisk.
 
+## Boot time options
+
+Everything below keeps the vendor timing unless a camera profile sets it.
+
+| Setting | Where | Effect |
+|---|---|---|
+| `CONFIG_XBURST_ZRT_JUMP_WRITEBACK=y` | `<camera>/uboot.config` | The SPL jumps to Linux with the write-back cache; Linux 3.10 sets `cca=` only at the end of `setup_arch`. |
+| `BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ` | defconfig | Sensor I2C bus clock (e.g. 400). |
+| `reset_ms=`, `init_delay_ms=` | `BR2_SENSOR_1_PARAMS` | T30 IMX307: reset pulse and init table waits (vendor 50 ms / 24 ms). |
+| `csi_reset_us=` | `BR2_ISP_PARAMS` | T30 ISP: the five MIPI PHY/CSI2 reset waits (vendor 10 ms each). |
+| `BR2_PACKAGE_THINGINO_FASTBOOT_DEBUG` | defconfig | fastinit timing marks on ttyS0, streamer output in the kernel log. |
+
+The ABUS PPIC90520 profile uses all of them except the debug build.
+
+## Suspend-to-RAM (experimental)
+
+`BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND` builds the kernel with
+`CONFIG_SUSPEND` and the T30 sleep code (`pm.c`, never enabled by the
+vendor), the `t30wake` module (wake GPIO from
+`BR2_PACKAGE_THINGINO_FASTBOOT_WAKE_GPIO`, armed only around a suspend) and
+`t30suspend` (`-s` stops and restarts the streamer around it).
+
+It is meant for measuring first: whether the T30 suspends and resumes
+reliably (RAM contents intact over many cycles), the current in suspend,
+and the time from the wake edge to a picture. Not done yet: the streamer
+does not stop the ISP across a suspend by itself, and the companion MCU
+firmware must keep the T30 powered and pulse the wake line instead of
+switching the power. Off in every profile.
+
 ## Upgrades
 
 - Moving a camera to this layout needs one full image write (sysupgrade full

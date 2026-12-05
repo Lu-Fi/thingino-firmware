@@ -5,7 +5,7 @@ BR2_ISP_CLK_150MHZ=y
 # The IMX307 line is 1948x1109; the T30 NCU/mscaler only run when the ISP core
 # crops to 1920x1080 at 12/20 - the compiled-in defaults of the stock ABUS
 # kernel (openimp#695, verified with the vendor pair on hardware)
-BR2_ISP_PARAMS="ispw=1920 isph=1080 ispleft=12 isptop=20"
+BR2_ISP_PARAMS="ispw=1920 isph=1080 ispleft=12 isptop=20 csi_reset_us=1000"
 BR2_PACKAGE_THINGINO_KOPT_SPI0_PC=y
 BR2_PACKAGE_THINGINO_KOPT_UART=y
 BR2_PACKAGE_THINGINO_KOPT_UART_UART0=y
@@ -13,6 +13,7 @@ BR2_PACKAGE_THINGINO_KOPT_UART_UART0=y
 BR2_PACKAGE_THINGINO_STREAMER_TIMPS=y
 BR2_PACKAGE_XR871_BRIDGE=y
 BR2_SENSOR_1_NAME="imx307"
+BR2_SENSOR_1_PARAMS="reset_ms=1 init_delay_ms=1"
 BR2_THINGINO_AUDIO=y
 BR2_THINGINO_AUDIO_GPIO=63
 # timps H.264 (helix bitstream 4 MB + refs) at 1080p needs ~27 MB rmem;
@@ -26,9 +27,11 @@ KERNEL_VERSION_3=y
 # than the plain profile: moving a camera needs one full image write.
 BR2_THINGINO_UBOOT_VERSION_CUSTOM_FORK=y
 BR2_TARGET_UBOOT_CUSTOM_REPO_URL="https://github.com/Lu-Fi/u-boot.git"
-BR2_TARGET_UBOOT_CUSTOM_REPO_VERSION="ee741e76e68378996b64c7268d3b9bc9592ef306"
+BR2_TARGET_UBOOT_CUSTOM_REPO_VERSION="aa707ad893056154506df481ba3c7fa219711c48"
 BR2_TARGET_UBOOT_BOARD_DEFCONFIG="isvp_t30n_zrt320"
 BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-with-tpl-lzma.bin"
 BR2_PACKAGE_THINGINO_FASTBOOT=y
 # lpj: the T30N's delay loop calibration result, skips ~0.25 s at boot
 BR2_PACKAGE_THINGINO_FASTBOOT_CMDLINE="quiet lpj=4493312 cca=3"
+BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ=400
+# BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND is not set

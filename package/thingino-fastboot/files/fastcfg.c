@@ -4,8 +4,9 @@
  * The fast path (initramfs /fastinit) starts timpsd before the jffs2 overlay
  * is mounted, so it cannot read /etc/timps.conf from there. This tool keeps
  * a copy of the files timpsd needs at start (timps.conf without comment
- * lines, the TLS certificate and key) in the last erase block of the "fast"
- * partition; fastinit reads it back (fastcfg_load, shared via fastcfg.h).
+ * lines, the TLS certificate and key, and the files other packages list in
+ * /usr/share/thingino-fastboot/snapshot.d/<name>.list) in the last erase block of
+ * the "fast" partition; fastinit reads it back (fastcfg_load, shared via fastcfg.h).
  *
  *   fastcfg save    write the snapshot when it differs from the stored one
  *                   (exit 0: unchanged, 3: written, 1: error)
@@ -17,6 +18,7 @@
  * The lzop ramdisk at the start of the partition must end before the block;
  * "save" refuses to write otherwise.
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -31,6 +33,9 @@
 #define MTD_CHAR	"/dev/mtd5"
 #define MTD_BLOCK	"/dev/mtdblock5"
 #define CONF		"/etc/timps.conf"
+#endif
+#ifndef SNAP_DIR
+#define SNAP_DIR	"/usr/share/thingino-fastboot/snapshot.d"
 #endif
 
 static unsigned char blk[FASTCFG_SIZE];
@@ -156,6 +161,49 @@ static size_t strip_conf(const char *in, size_t len, char *out)
 	return o;
 }
 
+/*
+ * Files other programs started by fastinit need: one absolute path per line in
+ * SNAP_DIR/<package>.list. A missing file is skipped; -1 when it does not fit.
+ */
+static int add_lists(void)
+{
+	char lp[300], line[256];
+	struct dirent *de;
+	DIR *dir = opendir(SNAP_DIR);
+	int ret = 0;
+
+	if (!dir)
+		return 0;
+	while (!ret && (de = readdir(dir))) {
+		size_t nl = strlen(de->d_name);
+		FILE *f;
+
+		if (nl < 6 || strcmp(de->d_name + nl - 5, ".list"))
+			continue;
+		snprintf(lp, sizeof(lp), "%s/%s", SNAP_DIR, de->d_name);
+		f = fopen(lp, "r");
+		if (!f)
+			continue;
+		while (!ret && fgets(line, sizeof(line), f)) {
+			size_t len;
+			mode_t mode;
+			char *d;
+
+			line[strcspn(line, " \t\r\n")] = 0;
+			if (line[0] != '/')
+				continue;
+			d = read_file(line, &len, &mode);
+			if (!d)
+				continue;
+			ret = add(line, d, len, mode);
+			free(d);
+		}
+		fclose(f);
+	}
+	closedir(dir);
+	return ret;
+}
+
 static int read_stored(unsigned char *buf)
 {
 	int fd = open(MTD_CHAR, O_RDONLY);
@@ -234,6 +282,8 @@ static int cmd_save(void)
 		}
 		free(d);
 	}
+	if (add_lists())
+		goto big;
 	memcpy(blk, FASTCFG_MAGIC, 4);
 	fastcfg_put32(blk + 4, FASTCFG_VERSION);
 	fastcfg_put32(blk + 8, used - FASTCFG_HDR);

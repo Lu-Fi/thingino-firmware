@@ -1,0 +1,26 @@
+config BR2_PACKAGE_WAKE_NOTIFY
+	bool "Wake notification over MQTT (fast boot)"
+	depends on BR2_PACKAGE_THINGINO_FASTBOOT
+	help
+	  For battery cameras with the fast boot path: right after the first
+	  JPEG, wakenotify waits for the wake reason, brings the WiFi up
+	  seconds before the normal network setup (with the last lease, which
+	  the XR871 bridge renews while the camera sleeps; DHCP otherwise)
+	  and publishes an event and that first JPEG to the MQTT broker of
+	  the WebUI's MQTT settings (/etc/send2.json: host, port, username,
+	  password, topic, topic_photo, send_photo). Plain TCP only (no TLS).
+
+	  Event (topic): {"event":"wake","reason":"pir","host":...,
+	  "uptime_ms":...,"photo":true}. Photo (topic_photo): the JPEG.
+
+if BR2_PACKAGE_WAKE_NOTIFY
+
+config BR2_PACKAGE_WAKE_NOTIFY_REASONS
+	string "Wake reasons that notify"
+	default "pir key"
+	help
+	  Space separated names as the wake reason file holds them (xr871d:
+	  cold pir key wlan timer). Other wakes, e.g. a network wake for
+	  maintenance, send nothing.
+
+endif

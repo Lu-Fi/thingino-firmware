@@ -34,3 +34,4 @@ BR2_PACKAGE_THINGINO_FASTBOOT=y
 # lpj: the T30N's delay loop calibration result, skips ~0.25 s at boot
 BR2_PACKAGE_THINGINO_FASTBOOT_CMDLINE="quiet lpj=4493312 cca=3 pty.legacy_count=0"
 BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ=400
+BR2_PACKAGE_WAKE_NOTIFY=y

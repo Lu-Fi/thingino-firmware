@@ -50,6 +50,31 @@ The overlay is not mounted when timpsd starts. `fastcfg save` writes
 boot (`S96fastcfg`) and before the XR871 standby (`xr871-bridge`). Without a
 valid snapshot fastinit uses the copies built into the ramdisk.
 
+Other packages add files to the snapshot with
+`/usr/share/thingino-fastboot/snapshot.d/<package>.list` (one absolute path
+per line; missing files are skipped). A changed snapshot restarts the fast
+streamer once (`S96fastcfg`), also when only such a file changed.
+
+## Programs after the first JPEG
+
+Other packages put programs into the ramdisk with
+`/usr/share/thingino-fastboot/fast.d/<package>.list`:
+
+| Line | Effect |
+|---|---|
+| `elf PATH` | the program and the libraries it needs |
+| `file PATH` | a file (skipped when the target has none) |
+| `run PATH [ARGS]` | like `elf`; fastinit starts it right after the first JPEG |
+
+`run` programs start detached and must stay in the foreground: when the ramdisk
+and the root file system come from different builds, fastinit stops them
+together with the streamer. `/run/fastboot` tells them that the initramfs
+`/run` is usable already. `S00fastroot` later binds the real `/etc`, `/usr`,
+`/overlay`, ... and, last, `/run` into the initramfs they keep as their root.
+
+Users: `xr871-bridge` (xr871d and xr871net, ~1.5 s after power-on instead of
+~4 s) and `wake-notify` (MQTT event and first JPEG after a PIR or key wake).
+
 ## Boot time options
 
 Everything below keeps the vendor timing unless a camera profile sets it.

@@ -313,6 +313,48 @@ static pid_t spawn(char *const argv[])
 	return pid;
 }
 
+/*
+ * Programs other packages put into the initramfs to run once the first JPEG
+ * is there (mkfast.sh writes /etc/fastinit.run from their "run" lines): one
+ * command per line, arguments split at blanks, no quoting. They start in the
+ * order of the file and are not waited for; they must stay in the foreground
+ * (fastinit already detaches them) so that a build mismatch can stop them.
+ */
+static pid_t run_pids[8];
+static int n_run;
+
+static void run_after_jpeg(void)
+{
+	char line[256], *argv[9];
+	FILE *f = fopen("/etc/fastinit.run", "r");
+
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		char *p = line;
+		int n = 0;
+
+		while (n < 8) {
+			p += strspn(p, " \t\r\n");
+			if (!*p || *p == '#')
+				break;
+			argv[n++] = p;
+			p += strcspn(p, " \t\r\n");
+			if (*p)
+				*p++ = 0;
+		}
+		if (!n || argv[0][0] != '/')
+			continue;
+		argv[n] = NULL;
+		if (n_run < 8)
+			run_pids[n_run++] = spawn(argv);
+		msg("fastinit: started ");
+		msg(argv[0]);
+		msg("\n");
+	}
+	fclose(f);
+}
+
 static pid_t __attribute__((unused)) fast_path(void)
 {
 	static char *timps[] = { "/usr/bin/timpsd", "-c", "/etc/timps.conf", NULL };
@@ -352,8 +394,7 @@ static pid_t __attribute__((unused)) fast_path(void)
 	/*
 	 * Keep the rest of the boot back until timpsd serves its first JPEG
 	 * (max FASTINIT_WAIT_MS): on the single core it would otherwise share
-	 * the CPU with rcS. xr871d starts after this, still well within the
-	 * XR871's 6 s heartbeat window.
+	 * the CPU with rcS. The run_after_jpeg() programs start after it.
 	 */
 	lo_up();
 	{
@@ -370,6 +411,7 @@ static pid_t __attribute__((unused)) fast_path(void)
 			usleep(5000);
 		}
 	}
+	run_after_jpeg();
 	return pid;
 }
 
@@ -389,6 +431,9 @@ int main(void)
 	mount("dev", "/dev", "devtmpfs", 0, NULL);
 	mkdir("/run", 0755);
 	mkdir("/tmp", 01777);
+	/* tells programs started from here that /run is usable already (it is
+	 * the initramfs one; S00fastroot copies its files to the real /run) */
+	close(open("/run/fastboot", O_WRONLY | O_CREAT, 0644));
 	mark("start");
 
 #ifdef FASTINIT_NORMAL_PATH
@@ -436,6 +481,9 @@ int main(void)
 		msg("fastinit: initramfs and root file system differ, normal boot\n");
 		kill(pid, SIGTERM);
 		unlink("/run/timpsd.fast.pid");
+		while (n_run > 0)
+			if (run_pids[--n_run] > 0)
+				kill(run_pids[n_run], SIGTERM);
 	}
 
 	/*

@@ -1,0 +1,146 @@
+From: Lu-Fi <noreply@github.com>
+Subject: [PATCH] clk: ingenic: t41: fix the CE and busy bits of the remaining dividers
+
+On the T41 CDR registers bit 29 is the change enable and bit 28 the busy
+flag (vendor 4.4 drivers/clk/ingenic/clk.h DIV(): busy_shift 28,
+en_shift 29, stop_shift 27, used by every CDR divider in clk-t41.c).
+0161 fixed ISPM/ISPS/ISPA; DDR, MAC, SFC0, SFC1, MSC0, MSC1, SSI,
+SSI_SLV, LP, LDC, BT0 (VO), EL200, PWM and RSA still had them swapped
+(CIM was already right). A rate change on them was written with bit 28
+instead of the change enable, so it never latched and the clock kept the
+boot loader's divider, and the stable check polled the change enable
+bit instead of the busy flag.
+
+The divider widths and the MSC (n + 1) * 4 table already match the
+vendor tree; only the two bit numbers change.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/clk/ingenic/t41-cgu.c
++++ b/drivers/clk/ingenic/t41-cgu.c
+@@ -193,7 +193,7 @@
+ 		.flags = CLK_IS_CRITICAL,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_DDRCDR, 30, 2 },
+-		.div = { CGU_REG_DDRCDR, 0, 1, 4, 28, 29, 27 },
++		.div = { CGU_REG_DDRCDR, 0, 1, 4, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 31 },
+ 	},
+ 
+@@ -201,7 +201,7 @@
+ 		"mac", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_MACCDR, 30, 2 },
+-		.div = { CGU_REG_MACCDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_MACCDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 4 },
+ 	},
+ 
+@@ -209,7 +209,7 @@
+ 		"sfc0", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_SFC0CDR, 30, 2 },
+-		.div = { CGU_REG_SFC0CDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_SFC0CDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 21 },
+ 	},
+ 
+@@ -217,7 +217,7 @@
+ 		"sfc1", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_SFC1CDR, 30, 2 },
+-		.div = { CGU_REG_SFC1CDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_SFC1CDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 12 },
+ 	},
+ 
+@@ -227,7 +227,7 @@
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL,
+ 			     T41_CLK_EXCLK },
+ 		.mux = { CGU_REG_MSC0CDR, 30, 2 },
+-		.div = { CGU_REG_MSC0CDR, 0, 4, 8, 28, 29, 27 },
++		.div = { CGU_REG_MSC0CDR, 0, 4, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 4 },
+ 	},
+ 
+@@ -236,7 +236,7 @@
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL,
+ 			     T41_CLK_EXCLK },
+ 		.mux = { CGU_REG_MSC1CDR, 30, 2 },
+-		.div = { CGU_REG_MSC1CDR, 0, 4, 8, 28, 29, 27 },
++		.div = { CGU_REG_MSC1CDR, 0, 4, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 5 },
+ 	},
+ 
+@@ -244,7 +244,7 @@
+ 		"ssi", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_SSICDR, 30, 2 },
+-		.div = { CGU_REG_SSICDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_SSICDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 6 },
+ 	},
+ 
+@@ -252,7 +252,7 @@
+ 		"ssi_slv", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_SSI_SLVCDR, 30, 2 },
+-		.div = { CGU_REG_SSI_SLVCDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_SSI_SLVCDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 10 },
+ 	},
+ 
+@@ -267,7 +267,7 @@
+ 		"lcd", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_LPCDR, 30, 2 },
+-		.div = { CGU_REG_LPCDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_LPCDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 24 },
+ 	},
+ 
+@@ -275,7 +275,7 @@
+ 		"ldc", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_LDCCDR, 30, 2 },
+-		.div = { CGU_REG_LDCCDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_LDCCDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 13 },
+ 	},
+ 
+@@ -304,7 +304,7 @@
+ 		"vo", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_BT0CDR, 30, 2 },
+-		.div = { CGU_REG_BT0CDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_BT0CDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 26 },
+ 	},
+ 
+@@ -312,7 +312,7 @@
+ 		"el200", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_EL200CDR, 30, 2 },
+-		.div = { CGU_REG_EL200CDR, 0, 1, 4, 28, 29, 27 },
++		.div = { CGU_REG_EL200CDR, 0, 1, 4, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 0 },
+ 	},
+ 
+@@ -320,7 +320,7 @@
+ 		"pwm", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_PWMCDR, 30, 2 },
+-		.div = { CGU_REG_PWMCDR, 0, 1, 8, 28, 29, 27 },
++		.div = { CGU_REG_PWMCDR, 0, 1, 8, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 7 },
+ 	},
+ 
+@@ -328,7 +328,7 @@
+ 		"rsa", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_RSACDR, 30, 2 },
+-		.div = { CGU_REG_RSACDR, 0, 1, 4, 28, 29, 27 },
++		.div = { CGU_REG_RSACDR, 0, 1, 4, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR, 27 },
+ 	},
+ 

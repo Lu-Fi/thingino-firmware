@@ -65,6 +65,7 @@ Other packages put programs into the ramdisk with
 | `elf PATH` | the program and the libraries it needs |
 | `file PATH` | a file (skipped when the target has none) |
 | `run PATH [ARGS]` | like `elf`; fastinit starts it right after the first JPEG |
+| `early PATH [ARGS]` | like `elf`; fastinit starts it right after the streamer (light helpers the picture needs, e.g. xr871d sets the clock for the OSD) |
 
 `run` programs start detached and must stay in the foreground: when the ramdisk
 and the root file system come from different builds, fastinit stops them
@@ -72,8 +73,8 @@ together with the streamer. `/run/fastboot` tells them that the initramfs
 `/run` is usable already. `S00fastroot` later binds the real `/etc`, `/usr`,
 `/overlay`, ... and, last, `/run` into the initramfs they keep as their root.
 
-Users: `xr871-bridge` (xr871d and xr871net, ~1.5 s after power-on instead of
-~4 s) and `wake-notify` (the network on every wake, an MQTT event and the
+Users: `xr871-bridge` (xr871d early: the XR871 hands over the clock before
+the first picture; xr871net after it, ~1.5 s after power-on instead of ~4 s) and `wake-notify` (the network on every wake, an MQTT event and the
 first JPEG after a PIR or key wake, and `webhold`, which holds the first web
 connections until uhttpd listens).
 

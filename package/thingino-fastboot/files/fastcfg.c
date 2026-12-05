@@ -4,7 +4,8 @@
  * The fast path (initramfs /fastinit) starts timpsd before the jffs2 overlay
  * is mounted, so it cannot read /etc/timps.conf from there. This tool keeps
  * a copy of the files timpsd needs at start (timps.conf without comment
- * lines, the TLS certificate and key, and the files other packages list in
+ * lines, the TLS certificate and key, /etc/hostname, and the files other
+ * packages list in
  * /usr/share/thingino-fastboot/snapshot.d/<name>.list) in the last erase block of
  * the "fast" partition; fastinit reads it back (fastcfg_load, shared via fastcfg.h).
  *
@@ -171,7 +172,7 @@ static size_t strip_conf(const char *in, size_t len, char *out)
  */
 static int add_lists(void)
 {
-	char lp[300], line[256];
+	char lp[512], line[256];
 	struct dirent *de;
 	DIR *dir = opendir(SNAP_DIR);
 	int ret = 0;
@@ -252,7 +253,7 @@ static int cmd_save(void)
 	mode_t mode;
 	int fd, i, n_streamer, streamer_same;
 	size_t e_cur, e_new;
-	const char *paths[2];
+	const char *paths[3];
 
 #ifndef FASTCFG_HOST_TEST
 	if (!fast_is_mtd5()) {
@@ -300,7 +301,8 @@ static int cmd_save(void)
 	free(conf);
 	paths[0] = crt;
 	paths[1] = key;
-	for (i = 0; i < 2; i++) {
+	paths[2] = "/etc/hostname";	/* the streamer's OSD shows it */
+	for (i = 0; i < 3; i++) {
 		char *d = read_file(paths[i], &len, &mode);
 
 		if (!d)

@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define AGENT_CONFIG "/etc/thingino.json"
@@ -20,6 +21,13 @@
 #define AGENTCTL_PATH "/usr/sbin/agentctl"
 #define REQUEST_BUFFER_SIZE 32768
 #define BODY_LIMIT 65536
+/* agentctl is a shell adapter that spawns dozens of subprocesses; on a
+ * single-core SoC several concurrent agent requests (preview page load) make
+ * it take seconds between output chunks. A short idle timeout SIGKILLs it
+ * and returns an empty 200, so the webui loses e.g. RTSP endpoint URLs.
+ * Poll in short slices, but enforce one overall budget instead. */
+#define AGENTCTL_CAPTURE_SLICE_SEC 1
+#define AGENTCTL_CAPTURE_TIMEOUT_SEC 30
 
 struct http_request {
     int client_fd;
@@ -182,6 +190,7 @@ static int capture_command(char *const argv[], const char *stdin_path, char **ou
     size_t used = 0;
     size_t capacity = 0;
     int status = 0;
+    time_t started;
 
     if (pipe(pipe_fd) != 0) {
         return -1;
@@ -210,15 +219,23 @@ static int capture_command(char *const argv[], const char *stdin_path, char **ou
         _exit(127);
     }
     close(pipe_fd[1]);
+    started = time(NULL);
     for (;;) {
         char chunk[4096];
         ssize_t bytes_read;
         fd_set fds;
         struct timeval tv;
 
+        if (time(NULL) - started >= AGENTCTL_CAPTURE_TIMEOUT_SEC) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            free(buffer);
+            close(pipe_fd[0]);
+            return -1;
+        }
         FD_ZERO(&fds);
         FD_SET(pipe_fd[0], &fds);
-        tv.tv_sec = 1;
+        tv.tv_sec = AGENTCTL_CAPTURE_SLICE_SEC;
         tv.tv_usec = 0;
         if (select(pipe_fd[0] + 1, &fds, NULL, NULL, &tv) < 0) {
             if (errno == EINTR) {
@@ -227,12 +244,8 @@ static int capture_command(char *const argv[], const char *stdin_path, char **ou
             break;
         }
         if (!FD_ISSET(pipe_fd[0], &fds)) {
-            /* timeout: kill child, return error */
-            kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
-            free(buffer);
-            close(pipe_fd[0]);
-            return -1;
+            /* idle slice, not a failure: loop and check the overall budget */
+            continue;
         }
         bytes_read = read(pipe_fd[0], chunk, sizeof(chunk));
 
@@ -488,6 +501,33 @@ static int require_token(const struct http_request *request)
     return strcmp(request->authorization + 7, cached_token) == 0 ? 0 : -1;
 }
 
+/* The last line agentctl printed, reduced to what fits a JSON string. */
+static void agentctl_message(const char *output, size_t output_len, char *message, size_t message_size)
+{
+    size_t end = output_len;
+    size_t start;
+    size_t used = 0;
+
+    while (end > 0 && (output[end - 1] == '\n' || output[end - 1] == '\r')) {
+        end--;
+    }
+    start = end;
+    while (start > 0 && output[start - 1] != '\n') {
+        start--;
+    }
+    while (start < end && used + 1 < message_size) {
+        unsigned char c = (unsigned char)output[start++];
+
+        if (c == '"' || c == '\\') {
+            c = '\'';
+        } else if (c < 0x20) {
+            c = ' ';
+        }
+        message[used++] = (char)c;
+    }
+    message[used] = '\0';
+}
+
 static int execute_agentctl_json(int client_fd, char *const argv[], const char *stdin_path)
 {
     char *output = NULL;
@@ -495,10 +535,16 @@ static int execute_agentctl_json(int client_fd, char *const argv[], const char *
     int command_status = capture_command(argv, stdin_path, &output, &output_len);
     int response_status;
 
-    if (command_status != 0) {
+    if (command_status < 0 || command_status >= 126) {
         free(output);
-        /* backend unavailable: return empty payload so caller can fall back */
-        return send_response(client_fd, 200, "OK", "application/json", "", 0);
+        return send_json_error(client_fd, 503, "Service Unavailable", "agentctl capture failed");
+    }
+    if (command_status != 0) {
+        char message[256];
+
+        agentctl_message(output, output_len, message, sizeof(message));
+        free(output);
+        return send_json_error(client_fd, 400, "Bad Request", message[0] != '\0' ? message : "agentctl failed");
     }
     response_status = send_response(client_fd, 200, "OK", "application/json", output, output_len);
     free(output);
@@ -624,6 +670,10 @@ static int handle_direct_route(struct http_request *request)
             unlink(temp_path);
             return resource_path != NULL ? 0 : -1;
         }
+    }
+    if (strcmp(relative, "/runtime") == 0 && strcmp(request->method, "GET") == 0) {
+        argv[1] = "runtime";
+        return execute_agentctl_json(request->client_fd, argv, NULL);
     }
     if (strncmp(relative, "/runtime/", 9) == 0 && strcmp(request->method, "GET") == 0) {
         argv[1] = "runtime";
@@ -930,6 +980,9 @@ int main(int argc, char **argv)
     const char *listen_addr = "127.0.0.1";
     struct sockaddr_in addr;
     int index;
+    int max_children = 10;
+    int active = 0;
+    pid_t child;
 
     for (index = 1; index < argc; index++) {
         if (strcmp(argv[index], "--listen") == 0 && index + 1 < argc) {
@@ -941,7 +994,11 @@ int main(int argc, char **argv)
 
     signal(SIGTERM, handle_signal);
     signal(SIGINT, handle_signal);
-    signal(SIGCHLD, SIG_IGN);
+    /* No SIGCHLD handler in the parent: the accept loop reaps request
+     * handlers itself so it can bound how many run at once. */
+    if (getenv("AGENT_MAX_REQUESTS") && atoi(getenv("AGENT_MAX_REQUESTS")) > 0) {
+        max_children = atoi(getenv("AGENT_MAX_REQUESTS"));
+    }
 
     listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd < 0) {
@@ -977,12 +1034,31 @@ int main(int argc, char **argv)
             perror("accept");
             break;
         }
-        if (fork() == 0) {
+        /* Bound concurrent request handlers: each runs the shell
+         * adapter, which forks a subshell per substitution, and a page
+         * can fire a dozen requests at once, enough to exhaust RAM on a
+         * small board. Reap finished handlers, then block if at the cap. */
+        while (waitpid(-1, NULL, WNOHANG) > 0) {
+            if (active > 0) active--;
+        }
+        while (active >= max_children) {
+            if (waitpid(-1, NULL, 0) > 0) {
+                active--;
+            } else if (errno != EINTR) {
+                active = 0;
+            }
+        }
+        child = fork();
+        if (child == 0) {
+            /* A handler has to wait for agentctl, so it keeps the default
+             * SIGCHLD disposition. */
+            signal(SIGCHLD, SIG_DFL);
             close(listen_fd);
             serve_client(client_fd);
             close(client_fd);
             _exit(0);
         }
+        if (child > 0) active++;
         close(client_fd);
     }
 

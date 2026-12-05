@@ -1,7 +1,7 @@
 # T31 mainline sensor drivers (open ISP)
 
 This page describes the sensor-driver structure used by the T31 open-ISP path
-on Linux 7.3.3. It is the reference for porting a new sensor, including the
+on Linux 7.3.6. It is the reference for porting a new sensor, including the
 AE gain model, which is the part that is easy to get wrong.
 
 The short version: the kernel driver stays a normal mainline V4L2 subdev
@@ -12,7 +12,7 @@ of it. The bridge also owns the AE gain model for each sensor.
 
 | Layer | Location | Responsibility |
 | --- | --- | --- |
-| Mainline V4L2 driver | `linux/drivers/media/i2c/<sensor>.c`, carried as a patch in `package/all-patches/linux/7.3.3/` | Register sequences, V4L2 controls, the index-to-register gain table |
+| Mainline V4L2 driver | `linux/drivers/media/i2c/<sensor>.c`, carried as a patch in `package/all-patches/linux/7.3.6/` | Register sequences, V4L2 controls, the index-to-register gain table |
 | V4L2 bridge | open-tx-isp `driver/t31/tx_isp_v4l2_sensor.c` | Finds the probed subdev, implements `tx_isp_sensor_attribute`, `alloc_again`, `alloc_dgain`, and the per-sensor log2-Q16 gain model |
 | ISP core | open-tx-isp `driver/t31/tx_isp_module.c`, `tx_isp_core.c` | AE, CSI/ISP pipeline, frame production |
 | Sensor DT fragment | `configs/sensors/t31/<model>.dtsi` | I2C address, supplies, clock, MIPI endpoint; injected into the kernel leaf `.dts` before the camera fragment |
@@ -25,7 +25,7 @@ Bridge changes are carried as numbered patches in `package/open-tx-isp/`
 (for example `0015-`, `0016-`, `0017-`), not by editing the fetched tree.
 
 The kernel source is not edited directly. Add or change a driver with a patch
-in `package/all-patches/linux/7.3.3/`. The existing SC2336 port is
+in `package/all-patches/linux/7.3.6/`. The existing SC2336 port is
 `0020-media-i2c-add-sc2336.patch`; the Kconfig/Makefile entries are in
 `0099-media-i2c-enable-thingino-t31-sensors.patch`.
 
@@ -48,6 +48,18 @@ table; it is not a physical gain.
 The bridge sets `attr->max_dgain = 0`; the vendor SDK drivers also leave
 digital gain at zero. Exposure is controlled by integration time plus the
 analog gain index.
+
+The exposure limit is the driver's, not the bridge's. `V4L2_CID_EXPOSURE`
+is in lines, and its maximum is `VTS - <SENSOR>_EXPOSURE_OFFSET`, where the
+offset is the number of lines the sensor needs between the end of
+integration and the next frame. The driver refreshes that range whenever
+`V4L2_CID_VBLANK` changes. The bridge publishes the control's maximum to
+the AE and warns if a driver reports one that is not below VTS; it must not
+carry its own offset. The offsets differ per sensor (1 to 9 lines today)
+and [the timing roadmap](../dev/v4l2-sensor-timing-roadmap.md) covers the
+reasoning and the check that keeps them honest.
+[The porting guide](../dev/sensor-timing-porting-guide.md) is the
+step-by-step version for converting a sensor.
 
 ## The AE gain model
 
@@ -105,7 +117,7 @@ the extra entries will never be reachable.
 ### 1. Port the mainline driver
 
 Add `drivers/media/i2c/<sensor>.c` as a patch in
-`package/all-patches/linux/7.3.3/`. It must provide the controls listed
+`package/all-patches/linux/7.3.6/`. It must provide the controls listed
 above and a `*_gains[]` table whose control maximum is
 `ARRAY_SIZE(*_gains) - 1`.
 
@@ -261,8 +273,8 @@ the sensor's real maximum.
 ## File map
 
 ```text
-package/all-patches/linux/7.3.3/0020-media-i2c-add-sc2336.patch
-package/all-patches/linux/7.3.3/0099-media-i2c-enable-thingino-t31-sensors.patch
+package/all-patches/linux/7.3.6/0020-media-i2c-add-sc2336.patch
+package/all-patches/linux/7.3.6/0099-media-i2c-enable-thingino-t31-sensors.patch
 configs/sensors/t31/<model>.dtsi
 configs/cameras/<camera>/<camera>.dtsi
 configs/cameras/<camera>/<camera>_defconfig

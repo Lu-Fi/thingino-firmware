@@ -124,9 +124,14 @@ THINGINO_USER_DEVICE_DIR := $(THINGINO_USER_CAMERA_DIR)/$(CAMERA_IP_ADDRESS)
 endif
 endif
 
+# Migrate a pre-split per-layer thingino.json to the split user file name
+# before the wildcards below read the layers. Runs once; later builds see
+# only thingino.user.json.
+$(foreach _dir,$(THINGINO_USER_COMMON_DIR) $(THINGINO_USER_CAMERA_DIR) $(THINGINO_USER_DEVICE_DIR),$(shell [ -d "$(_dir)" ] && $(SCRIPTS_DIR)/migrate-user-config.sh "$(_dir)" >/dev/null;))
+
 THINGINO_USER_FRAGMENT_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.fragment)
 THINGINO_USER_MK_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.mk)
-THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS := $(wildcard $(THINGINO_USER_COMMON_DIR)/overlay)
@@ -136,7 +141,7 @@ THINGINO_ROOT_LOCAL_MK_FILES := $(wildcard $(BR2_EXTERNAL)/local.mk)
 ifdef THINGINO_USER_CAMERA_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS += $(wildcard $(THINGINO_USER_CAMERA_DIR)/overlay)
@@ -146,7 +151,7 @@ endif
 ifdef THINGINO_USER_DEVICE_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS += $(wildcard $(THINGINO_USER_DEVICE_DIR)/overlay)
@@ -194,7 +199,7 @@ $(info THINGINO_USER_DIR: $(THINGINO_USER_DIR))
 $(call print_build_user_files_section,repo local.mk,$(THINGINO_ROOT_LOCAL_MK_FILES))
 $(call print_build_user_files_section,local.fragment,$(THINGINO_USER_FRAGMENT_FILES))
 $(call print_build_user_files_section,user local.mk,$(THINGINO_USER_MK_FILES))
-$(call print_build_user_files_section,thingino.json,$(THINGINO_USER_JSON_FILES))
+$(call print_build_user_files_section,thingino.user.json,$(THINGINO_USER_JSON_FILES))
 $(call print_build_user_files_section,prudynt.json,$(THINGINO_USER_PRUDYNT_JSON_FILES))
 $(call print_build_user_files_section,local.uenv.txt,$(THINGINO_USER_UENV_FILES))
 $(call print_build_user_files_section,overlay files,$(THINGINO_USER_OVERLAY_FILES))
@@ -382,7 +387,20 @@ JFFS2_ERASE_BLOCK := $(shell \
 export JFFS2_ERASE_BLOCK
 
 # JFFS2 needs at least 5 erase blocks (4 for garbage collection, 1 for data)
-JFFS2_MIN_SIZE := $(shell echo $$((5 * $(JFFS2_ERASE_BLOCK))))
+ifeq ($(KERNEL_VERSION),7.4)
+JFFS2_NOR_ERASE_BLOCK := 65536
+else ifeq ($(KERNEL_VERSION),3.10.14)
+ifneq ($(filter t10 t20 t21 t23 t30 t31,$(SOC_FAMILY)),)
+JFFS2_NOR_ERASE_BLOCK := 65536
+else
+JFFS2_NOR_ERASE_BLOCK := 32768
+endif
+else
+JFFS2_NOR_ERASE_BLOCK := 32768
+endif
+export JFFS2_NOR_ERASE_BLOCK
+
+JFFS2_MIN_SIZE := $(shell echo $$((5 * $(JFFS2_NOR_ERASE_BLOCK))))
 
 U_BOOT_GITHUB_URL := https://github.com/gtxaspec/u-boot-ingenic/releases/download/latest
 
@@ -460,7 +478,7 @@ ifeq ($(KERNEL_VERSION),5.15.170)
 # hand the slot back to the rootfs. Must match the kernel DT partitions in
 # thingino-t31.dts.
 KERNEL_PARTITION_SIZE := 2359296  # 2304KB (5.15 t31)
-else ifeq ($(KERNEL_VERSION),7.3.3)
+else ifeq ($(KERNEL_VERSION),7.3.6)
 # The slimmed 7.x kernel fits the 2304KB slot once the optional subsystems
 # are gated per camera. Must match the kernel DT partitions in
 # thingino-t31.dts.
@@ -568,7 +586,7 @@ ifeq (run,$(firstword $(MAKECMDGOALS)))
 endif
 
 # Create user directory skeleton for common, per-camera, and per-device levels
-USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.json
+USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.user.json
 
 define create_user_dir
 	@mkdir -p $(1)/overlay $(1)/opt

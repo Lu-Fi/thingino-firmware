@@ -6,7 +6,7 @@
 
 TIMPS_SITE_METHOD = git
 TIMPS_SITE = https://github.com/Lu-Fi/timps
-TIMPS_VERSION = v1.13.2
+TIMPS_VERSION = v1.13.3
 TIMPS_LICENSE = MIT
 TIMPS_CAMERA_CONF = $(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/timps.conf
 # Upstream ships no LICENSE file yet; add one and set TIMPS_LICENSE_FILES = LICENSE
@@ -882,8 +882,7 @@ define TIMPS_INSTALL_SEND2
 		$(TARGET_DIR)/usr/share/send2common
 	$(INSTALL) -D -m 0755 $(TIMPS_PKGDIR)/files/telegram-cam-register \
 		$(TARGET_DIR)/usr/sbin/telegram-cam-register
-	for f in send2email send2ftp send2ntfy send2pushover send2storage send2telegram \
-		send2train send2webhook; do \
+	for f in send2email send2ftp send2ntfy send2pushover send2storage send2telegram send2webhook; do \
 		$(INSTALL) -D -m 0755 $(THINGINO_SEND2_FILES_DIR)/$$f $(TARGET_DIR)/usr/sbin/$$f ; \
 	done
 	[ -f $(TARGET_DIR)/etc/send2.json ] || \
@@ -953,18 +952,6 @@ define TIMPS_DISABLE_DAYNIGHTD
 		$(TARGET_DIR)/etc/init.d/*dusk2dawn
 endef
 TIMPS_TARGET_FINALIZE_HOOKS += TIMPS_DISABLE_DAYNIGHTD
-endif
-
-# S99heartbeat (thingino-webui) writes /run/thingino/heartbeat.json every 5 s
-# for core's json-heartbeat*.cgi. Only on BR2_THINGINO_LOWMEM boards. timps replaces both CGIs (see above) with
-# x/timps-heartbeat.sh, which builds the payload per request, and nothing else
-# reads the cache file - so on a timps image the daemon is a ~220 KiB PSS shell
-# loop forking every 5 s for no reader (Lu-Fi/openimp#785, QC3 32 MB).
-ifeq ($(BR2_THINGINO_LOWMEM),y)
-define TIMPS_DROP_CORE_HEARTBEAT_DAEMON
-	rm -f $(TARGET_DIR)/etc/init.d/S99heartbeat
-endef
-TIMPS_TARGET_FINALIZE_HOOKS += TIMPS_DROP_CORE_HEARTBEAT_DAEMON
 endif
 
 # NOTE: ONVIF discovery script. thingino-onvif deliberately does NOT ship

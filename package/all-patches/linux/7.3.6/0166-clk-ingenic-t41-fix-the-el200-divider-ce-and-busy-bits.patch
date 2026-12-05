@@ -1,0 +1,23 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] clk: ingenic: t41: fix the EL200 divider CE and busy bits
+
+The T41 CGU has the change-enable bit at 29 and the busy bit at 28 in
+every peripheral divider (vendor 4.4 clk-t41.c: DIV() passes busy 28,
+enable 29, stop 27; REG_SLEEP(CPM_EL200CDR, 29, 28, 0)). The EL200
+(AVPU video encoder) divider had them swapped, so a rate change never
+latched, like the ISP dividers fixed before. The AVPU driver sets
+550 MHz here at probe.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/clk/ingenic/t41-cgu.c
++++ b/drivers/clk/ingenic/t41-cgu.c
+@@ -312,7 +312,7 @@
+ 		"el200", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_EL200CDR, 30, 2 },
+-		.div = { CGU_REG_EL200CDR, 0, 1, 4, 28, 29, 27 },
++		.div = { CGU_REG_EL200CDR, 0, 1, 4, 29, 28, 27 },
+ 		.gate = { CGU_REG_CLKGR1, 0 },
+ 	},
+ 

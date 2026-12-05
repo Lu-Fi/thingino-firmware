@@ -1,0 +1,426 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] misc: avpu: add the T41 EL200 encoder
+
+The T41 has no video encoder device on 7.x: nothing provides /dev/avpu,
+so OpenIMP (and the vendor libimp) cannot create an encoder and every
+RTSP stream fails. The T41 encoder is an Allegro EL200 driven through
+the same AVPU character device as the T31's EL150; the vendor 4.4
+driver (ingenic-sdk common/avpu, GPL v2) differs only in its
+integration:
+
+- the block sits at 0x13100000 (1 MiB) on interrupt 62 of the core
+  INTC, and its register window starts at 0x0 of the mapping
+  (AVPU_BASE_OFFSET 0x0000) instead of 0x8000;
+- probe enables div_ispa as the AHB1 gate and gate_ivdc, sets the
+  el200 mux to clk_name (default "mpll") and the divider to avpu_clk
+  (default 550 MHz);
+- JZ_CMD_FLUSH_CACHE runs dma_cache_sync() on the caller's range.
+
+Make the integration per-SoC match data (the T31 values stay as they
+were), take the vendor module parameters clk_name/avpu_clk again (0 /
+unset = SoC default), sync the user range for the T41 with the MIPS
+dma_cache_* helpers after checking it lies in one of the caller's
+mappings, give the existing el200 node in t41.dtsi its clocks and let
+the driver build as a module (tristate).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/t41.dtsi
++++ b/arch/mips/boot/dts/ingenic/t41.dtsi
+@@ -532,11 +532,22 @@
+ 		#size-cells = <1>;
+ 		ranges = <>;
+ 
++		/*
++		 * Allegro EL200 video encoder (AVPU, drivers/misc/avpu).
++		 * Clocks as the vendor 4.4 avpu driver takes them: div_ispa
++		 * as the AHB1 gate, gate_ivdc, mux/div/gate_el200 with the
++		 * mux parents sclka/mpll/vpll.
++		 */
+ 		el200: el200@0x13100000 {
+ 			compatible = "ingenic,t41-el200";
+ 			reg = <0x13100000 0x100000>;
+ 			interrupt-parent = <&core_intc>;
+ 			interrupts = <IRQ_EL200>;
++			clocks = <&clock T41_CLK_EL200>, <&clock T41_CLK_ISPA>,
++				 <&clock T41_CLK_IVDC>, <&clock T41_CLK_SCLKA>,
++				 <&clock T41_CLK_MPLL>, <&clock T41_CLK_VPLL>;
++			clock-names = "el200", "ahb1", "ivdc", "sclka", "mpll",
++				      "vpll";
+ 			status = "okay";
+ 		};
+ 
+--- a/drivers/misc/avpu/Kconfig
++++ b/drivers/misc/avpu/Kconfig
+@@ -1,9 +1,12 @@
+ # SPDX-License-Identifier: GPL-2.0
+ config INGENIC_AVPU
+-	bool "Ingenic AVPU video encoder"
+-	depends on MACH_T31
++	tristate "Ingenic AVPU video encoder"
++	depends on MACH_T31 || MACH_T41
+ 	default y
+ 	help
+-	  Character device for the Ingenic AVPU audio/video processing
+-	  block.  The vendor libimp opens /dev/avpu while initialising the
+-	  ISP pipeline and drives the H.264 encoder through its ioctls.
++	  Character device for the Ingenic AVPU (Allegro EL150 on the T31,
++	  EL200 on the T41) video encoder.  The vendor libimp and OpenIMP open
++	  /dev/avpu while initialising the encoder and drive the H.264/H.265
++	  cores through its ioctls.
++
++	  To build it as a module choose M: the module is called avpu.
+--- a/drivers/misc/avpu/avpu_ip.h
++++ b/drivers/misc/avpu/avpu_ip.h
+@@ -13,11 +13,17 @@
+ #include "avpu_alloc.h"
+ 
+ #define AVPU_NR_DEVS 4
+-#define AVPU_BASE_OFFSET 0x8000
+-
+-#define AXI_ADDR_OFFSET_IP (AVPU_BASE_OFFSET + 0x1208)
+-#define AVPU_INTERRUPT_MASK (AVPU_BASE_OFFSET + 0x14)
+-#define AVPU_INTERRUPT (AVPU_BASE_OFFSET + 0x18)
++/*
++ * The register window starts at 0x8000 of the mapping on the T31 (EL150) and
++ * at 0x0 on the T41 (EL200, vendor avpu_ip.h AVPU_BASE_OFFSET 0x0000); the
++ * offsets below are relative to codec->reg_base.
++ */
++#define AVPU_T31_REG_BASE 0x8000
++#define AVPU_T41_REG_BASE 0x0000
++
++#define AXI_ADDR_OFFSET_IP 0x1208
++#define AVPU_INTERRUPT_MASK 0x14
++#define AVPU_INTERRUPT 0x18
+ 
+ #define avpu_writel(val, reg) iowrite32(val, codec->regs + reg)
+ #define avpu_readl(reg) ioread32(codec->regs + reg)
+@@ -46,6 +52,8 @@
+ 	struct device *device;
+ 	void __iomem *regs;             /* Base addr for regs */
+ 	unsigned long regs_size;        /* end addr for regs */
++	u32 reg_base;                   /* start of the register window */
++	bool sync_cache;                /* JZ_CMD_FLUSH_CACHE syncs the range */
+ 	struct cdev cdev;
+ 	/* one for one mapping in the no mcu case */
+ 	struct avpu_codec_chan *chan;
+@@ -57,6 +65,7 @@
+ 	struct clk          *clk_mux;
+ 	struct clk          *clk_gate;
+ 	struct clk          *ahb1_gate;
++	struct clk          *clk_gate_ivdc; /* T41 only, NULL elsewhere */
+ };
+ 
+ struct avpu_dma_buf_mmap {
+--- a/drivers/misc/avpu/avpu_ip.c
++++ b/drivers/misc/avpu/avpu_ip.c
+@@ -110,15 +110,15 @@
+ 	int i = 0;
+ 	int avpu_interrupt_nb = 20;
+ 
+-	mask = ioread32(codec->regs + AVPU_INTERRUPT_MASK);
+-	unmasked_irq_bitfield = ioread32(codec->regs + AVPU_INTERRUPT);
++	mask = ioread32(codec->regs + codec->reg_base + AVPU_INTERRUPT_MASK);
++	unmasked_irq_bitfield = ioread32(codec->regs + codec->reg_base + AVPU_INTERRUPT);
+ 	irq_bitfield = unmasked_irq_bitfield & mask;
+ 	if (irq_bitfield == 0) {
+ 		avpu_dbg("bitfield is 0\n");
+ 		return IRQ_NONE;
+ 	}
+-	iowrite32(unmasked_irq_bitfield, codec->regs + AVPU_INTERRUPT);
+-	ioread32(codec->regs + AVPU_INTERRUPT);
++	iowrite32(unmasked_irq_bitfield, codec->regs + codec->reg_base + AVPU_INTERRUPT);
++	ioread32(codec->regs + codec->reg_base + AVPU_INTERRUPT);
+ 
+ 	for (i = 0; i < avpu_interrupt_nb; ++i) {
+ 		callback_nb = 1U << i;
+--- a/drivers/misc/avpu/avpu_main.c
++++ b/drivers/misc/avpu/avpu_main.c
+@@ -9,6 +9,7 @@
+ #include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
++#include <linux/of_device.h>
+ #include <linux/module.h>
+ #include <linux/moduleparam.h>
+ #include <linux/of.h>
+@@ -29,9 +30,57 @@
+ int avpu_codec_major;
+ int avpu_codec_nr_devs = AVPU_NR_DEVS;
+ module_param(avpu_codec_nr_devs, int, S_IRUGO);
+-static int avpu_clk = 400000000;
++/*
++ * 0 / NULL select the per-SoC default (avpu_soc_data). The names follow the
++ * vendor module parameters, so /etc/modules.d/10-avpu works unchanged.
++ */
++static int avpu_clk;
+ module_param(avpu_clk, int, S_IRUGO);
+-MODULE_PARM_DESC(avpu_clk, "avpu clock freq");
++MODULE_PARM_DESC(avpu_clk, "avpu clock freq (0 = SoC default)");
++static char *clk_name;
++module_param(clk_name, charp, S_IRUGO);
++MODULE_PARM_DESC(clk_name, "parent clock: apll, mpll, vpll or sclka (default: SoC default)");
++
++/**
++ * struct avpu_soc_data - per-SoC AVPU integration
++ * @reg_base:    first register libimp may access (offset into the mapping)
++ * @core_clk:    clock-names entry of the codec core clock (mux/div/gate)
++ * @parent:      default parent clock name (clock-names entry)
++ * @rate:        default core clock rate
++ * @ivdc:        the core needs the IVDC gate (T41)
++ * @sync_cache:  JZ_CMD_FLUSH_CACHE syncs the user range (vendor dma_cache_sync)
++ */
++struct avpu_soc_data {
++	u32 reg_base;
++	const char *core_clk;
++	const char *parent;
++	unsigned long rate;
++	bool ivdc;
++	bool sync_cache;
++};
++
++/* T31: unchanged from the first 7.x port (EL150, VPLL/3 = 400 MHz). */
++static const struct avpu_soc_data avpu_t31_data = {
++	.reg_base	= AVPU_T31_REG_BASE,
++	.core_clk	= "el150",
++	.parent		= "vpll",
++	.rate		= 400000000,
++};
++
++/*
++ * T41: vendor 4.4 avpu_main.c (ingenic-sdk common/avpu): EL200 at 0x13100000
++ * with the register window at 0x0, clk_name "mpll" and avpu_clk 550 MHz by
++ * default, "div_ispa" as the AHB1 gate and the IVDC gate held while bound,
++ * and JZ_CMD_FLUSH_CACHE = dma_cache_sync() on the user range.
++ */
++static const struct avpu_soc_data avpu_t41_data = {
++	.reg_base	= AVPU_T41_REG_BASE,
++	.core_clk	= "el200",
++	.parent		= "mpll",
++	.rate		= 550000000,
++	.ivdc		= true,
++	.sync_cache	= true,
++};
+ static struct class *module_class;
+ 
+ struct flush_cache_info {
+@@ -205,7 +254,7 @@
+ 			reg.id);
+ 		return -EINVAL;
+ 	}
+-	if (reg.id < 0x8000 || reg.id > chan->codec->regs_size) {
++	if (reg.id < chan->codec->reg_base || reg.id > chan->codec->regs_size) {
+ 		avpu_err("Out-of-range register read: 0x%.4X\n",
+ 			reg.id);
+ 		return -EINVAL;
+@@ -240,7 +289,7 @@
+ 			reg.id);
+ 		return -EINVAL;
+ 	}
+-	if (reg.id < 0x8000 || reg.id > chan->codec->regs_size) {
++	if (reg.id < chan->codec->reg_base || reg.id > chan->codec->regs_size) {
+ 		avpu_dbg("Out-of-range register write: 0x%.4X\n", reg.id);
+ 		return -EINVAL;
+ 	}
+@@ -252,15 +301,52 @@
+ 
+ 	return 0;
+ }
+-static long jz_cmd_flush_cache(long arg)
++static long jz_cmd_flush_cache(struct avpu_codec_desc *codec, unsigned long arg)
+ {
+ 	struct flush_cache_info info;
+-	long ret = 0;
+-	if (copy_from_user(&info, (void *)arg, sizeof(info))) {
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long start, end;
++	bool ok;
++
++	if (copy_from_user(&info, (void __user *)arg, sizeof(info)))
+ 		return -EFAULT;
+-	}
+ 
+-	return ret;
++	if (!codec->sync_cache || !info.len)
++		return 0;
++
++	/*
++	 * The vendor 4.4 driver called dma_cache_sync(NULL, addr, len, dir) on
++	 * the user virtual range; that API is gone. Do the same cache
++	 * maintenance by hand, but only on a range that lies inside one
++	 * mapping of the caller.
++	 */
++	start = info.addr;
++	end = start + info.len;
++	if (end < start || !access_ok((void __user *)start, info.len))
++		return -EFAULT;
++
++	mmap_read_lock(mm);
++	vma = find_vma(mm, start);
++	ok = vma && vma->vm_start <= start && end <= vma->vm_end;
++	mmap_read_unlock(mm);
++	if (!ok)
++		return -EFAULT;
++
++#ifdef CONFIG_DMA_NONCOHERENT
++	switch (info.dir) {
++	case DMA_TO_DEVICE:
++		dma_cache_wback(start, info.len);
++		break;
++	case DMA_FROM_DEVICE:
++		dma_cache_inv(start, info.len);
++		break;
++	default:
++		dma_cache_wback_inv(start, info.len);
++		break;
++	}
++#endif
++	return 0;
+ }
+ 
+ static long avpu_codec_ioctl(struct file *filp, unsigned int cmd,
+@@ -285,7 +371,7 @@
+ 	case AL_CMD_IP_WRITE_REG:
+ 		return write_reg(chan, arg);
+ 	case JZ_CMD_FLUSH_CACHE:
+-		return jz_cmd_flush_cache(arg);
++		return jz_cmd_flush_cache(codec, arg);
+ 	default:
+ 		avpu_err("Unknown ioctl: 0x%.8X\n", cmd);
+ 		return -EINVAL;
+@@ -374,17 +460,25 @@
+ 
+ static int avpu_codec_probe(struct platform_device *pdev)
+ {
++	const struct avpu_soc_data *soc = of_device_get_match_data(&pdev->dev);
+ 	struct avpu_codec_desc *codec;
+ 	struct clk *parent;
+ 	struct resource *res;
++	const char *pname;
++	unsigned long rate;
+ 	int irq, err;
+ 	static int current_minor;
+ 
++	if (!soc)
++		soc = &avpu_t31_data;
++
+ 	codec = devm_kzalloc(&pdev->dev, sizeof(*codec), GFP_KERNEL);
+ 	if (!codec)
+ 		return -ENOMEM;
+ 
+ 	codec->device = &pdev->dev;
++	codec->reg_base = soc->reg_base;
++	codec->sync_cache = soc->sync_cache;
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	if (!res) {
+@@ -394,9 +488,9 @@
+ 
+ 	codec->regs = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+ 	codec->regs_size = resource_size(res);
+-	if (IS_ERR(codec->regs)) {
++	if (!codec->regs) {
+ 		avpu_err("Can't map registers\n");
+-		return PTR_ERR(codec->regs);
++		return -ENOMEM;
+ 	}
+ 
+ 	codec->ahb1_gate = devm_clk_get(&pdev->dev, "ahb1");
+@@ -405,31 +499,45 @@
+ 		return PTR_ERR(codec->ahb1_gate);
+ 	}
+ 
+-	codec->clk = devm_clk_get(&pdev->dev, "el150");
++	if (soc->ivdc) {
++		codec->clk_gate_ivdc = devm_clk_get(&pdev->dev, "ivdc");
++		if (IS_ERR(codec->clk_gate_ivdc)) {
++			avpu_err("ivdc clock not found\n");
++			return PTR_ERR(codec->clk_gate_ivdc);
++		}
++	}
++
++	codec->clk = devm_clk_get(&pdev->dev, soc->core_clk);
+ 	if (IS_ERR(codec->clk)) {
+-		avpu_err("el150 clock not found\n");
++		avpu_err("%s clock not found\n", soc->core_clk);
+ 		return PTR_ERR(codec->clk);
+ 	}
+ 	codec->clk_gate = codec->clk;
+ 
+-	parent = devm_clk_get(&pdev->dev, "vpll");
+-	if (!IS_ERR(parent))
+-		clk_set_parent(codec->clk, parent);
+-	else
+-		avpu_info("no vpll parent, keeping the bootloader mux\n");
++	pname = (clk_name && *clk_name) ? clk_name : soc->parent;
++	parent = devm_clk_get(&pdev->dev, pname);
++	if (!IS_ERR(parent)) {
++		err = clk_set_parent(codec->clk, parent);
++		if (err)
++			avpu_err("cannot set the parent %s: %d\n", pname, err);
++	} else {
++		avpu_info("no %s parent, keeping the bootloader mux\n", pname);
++	}
+ 
+-	err = clk_set_rate(codec->clk, avpu_clk);
++	rate = avpu_clk > 0 ? avpu_clk : soc->rate;
++	err = clk_set_rate(codec->clk, rate);
+ 	if (err)
+-		avpu_err("cannot set %d Hz: %d\n", avpu_clk, err);
++		avpu_err("cannot set %lu Hz: %d\n", rate, err);
+ 
+ 	err = clk_prepare_enable(codec->ahb1_gate);
+ 	if (err)
+ 		return err;
++	err = clk_prepare_enable(codec->clk_gate_ivdc);
++	if (err)
++		goto err_ahb1;
+ 	err = clk_prepare_enable(codec->clk);
+-	if (err) {
+-		clk_disable_unprepare(codec->ahb1_gate);
+-		return err;
+-	}
++	if (err)
++		goto err_ivdc;
+ 
+ 	err = init_codec_desc(codec);
+ 	if (err)
+@@ -454,7 +562,9 @@
+ 		goto err_desc;
+ 
+ 	codec->minor = current_minor++;
+-	avpu_info("AVPU codec ready, minor %d\n", codec->minor);
++	avpu_info("AVPU codec ready, minor %d, %s %lu Hz (parent %s), regs at +0x%x\n",
++		  codec->minor, soc->core_clk, clk_get_rate(codec->clk),
++		  pname, codec->reg_base);
+ 
+ 	return 0;
+ 
+@@ -462,6 +572,9 @@
+ 	deinit_codec_desc(codec);
+ err_clocks:
+ 	clk_disable_unprepare(codec->clk);
++err_ivdc:
++	clk_disable_unprepare(codec->clk_gate_ivdc);
++err_ahb1:
+ 	clk_disable_unprepare(codec->ahb1_gate);
+ 	return err;
+ }
+@@ -474,12 +587,14 @@
+ 	clean_up_avpu_codec_cdev(codec);
+ 	deinit_codec_desc(codec);
+ 	clk_disable_unprepare(codec->clk);
++	clk_disable_unprepare(codec->clk_gate_ivdc);
+ 	clk_disable_unprepare(codec->ahb1_gate);
+ }
+ 
+ static const struct of_device_id avpu_codec_of_match[] = {
+-	{ .compatible = "t31,avpu" },
+-	{ .compatible = "c100,avpu" },
++	{ .compatible = "t31,avpu", .data = &avpu_t31_data },
++	{ .compatible = "c100,avpu", .data = &avpu_t31_data },
++	{ .compatible = "ingenic,t41-el200", .data = &avpu_t41_data },
+ 	{ /* sentinel */ },
+ };
+ 

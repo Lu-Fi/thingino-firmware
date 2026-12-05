@@ -9,7 +9,8 @@ case "$1" in
 	start)
 		[ -x /usr/sbin/fastcfg ] || exit 0
 		/usr/sbin/fastcfg save
-		# 3: the snapshot was out of date
+		# 3: the streamer's files in the snapshot were out of date
+		# (4: only files of other packages changed, no restart needed)
 		if [ $? -eq 3 ] && [ -f /run/timpsd.fast.pid ] &&
 			pidof timpsd >/dev/null; then
 			echo "timpsd (fast path): config snapshot was out of date, restarting"

@@ -16,7 +16,12 @@
  *   3. waits for the wake reason (WN_REASON_FILE, e.g. written by xr871d)
  *      and stops unless it is one of WN_REASONS (default "pir key"),
  *   4. publishes an event to the MQTT topic and the JPEG to the photo topic
- *      of /etc/send2.json (the WebUI MQTT settings; QoS 1, plain TCP).
+ *      of the WebUI MQTT settings (/etc/send2.json, of which S41wakenotify
+ *      keeps the MQTT part in /etc/wakenotify.json; QoS 1, plain TCP).
+ * A static address (S41wakenotify writes it as the lease, static=1) is
+ * never replaced by DHCP. After a cold boot the lease may be stale (the
+ * XR871 renews it only while the T30 sleeps): it is taken off again and
+ * left to ifup.
  * Timing goes to the kernel log; credentials never do.
  *
  * No busybox, no libraries beyond libc: the initramfs has room for little.
@@ -62,7 +67,7 @@
 #define WN_HTTP_PORT	8880
 #endif
 #ifndef CONF
-#define CONF		"/etc/send2.json"
+#define CONF		"/etc/wakenotify.json"	/* S41wakenotify: MQTT part of send2.json */
 #endif
 #ifndef LEASE
 #define LEASE		"/etc/wakenotify.lease"
@@ -356,8 +361,15 @@ static unsigned char *fetch_jpeg(size_t *len)
 	body = strstr((char *)b, "\r\n\r\n");
 	if (!body)
 		goto fail;
-	body += 4;
-	*len = got - (body - (char *)b);
+	{
+		/* a timeout mid-body must not pass as a whole picture */
+		char *cl = strstr((char *)b, "Content-Length:");
+
+		body += 4;
+		*len = got - (body - (char *)b);
+		if (cl && cl < body && strtoul(cl + 15, NULL, 10) != *len)
+			goto fail;
+	}
 	memmove(b, body, *len);
 	return b;
 fail:
@@ -417,6 +429,7 @@ static int route_default(int s, uint32_t gw)
 
 struct lease {
 	uint32_t ip, mask, router, dns, server;
+	int fixed;		/* static address: never DHCP */
 };
 
 /* "ip=a.b.c.d" lines of LEASE; 0 when there is a usable address */
@@ -431,6 +444,10 @@ static int lease_read(struct lease *l)
 		char *v = strchr(p, '=');
 		struct in_addr a;
 
+		if (v && !strncmp(p, "static=", 7)) {
+			l->fixed = v[1] == '1';
+			continue;
+		}
 		if (!v || !inet_aton(v + 1, &a))
 			continue;
 		*v = 0;
@@ -807,6 +824,8 @@ static unsigned char *jpeg_take(int fd, size_t *len)
 	return j;
 }
 
+static int need_dns;	/* the broker is a host name, not an address */
+
 /* address, mask, default route and DNS of a lease on WN_IFACE */
 static void net_apply(const struct lease *l)
 {
@@ -820,7 +839,7 @@ static void net_apply(const struct lease *l)
 	if (l->router)
 		route_default(s, l->router);
 	close(s);
-	if (l->dns) {
+	if (l->dns && need_dns) {
 		FILE *f = fopen("/etc/resolv.conf", "w");
 
 		if (f) {
@@ -848,6 +867,11 @@ int main(void)
 	else if (c.use_ssl) {
 		logk("MQTT over TLS is not supported here, network only");
 		notify = 0;
+	}
+	if (notify) {
+		struct in_addr a;
+
+		need_dns = !inet_aton(c.host, &a);
 	}
 	jfd = notify && c.send_photo && c.topic_photo[0] ? jpeg_start() : -1;
 
@@ -886,11 +910,22 @@ int main(void)
 			usleep(10000);
 	}
 	logk("wake reason %s", why[0] ? why : "unknown");
+	if (have_lease && !l.fixed && !strcmp(why, "cold")) {
+		/* power-on, not a wake: nobody renewed the lease, ifup decides */
+		s = socket(AF_INET, SOCK_DGRAM, 0);
+		if (s >= 0) {
+			if_addr(s, SIOCSIFADDR, 0);
+			close(s);
+		}
+		s = -1;
+		logk("cold boot: last lease taken off, left to ifup");
+		goto stop;
+	}
 	if (!notify || !why[0] || !reason_wanted(why))
 		goto stop;
 
 	s = tcp_connect(c.host, c.port, have_lease ? 1500 : 5000);
-	if (s < 0 && have_lease) {
+	if (s < 0 && have_lease && !l.fixed) {
 		logk("broker not reachable with the last lease, trying DHCP");
 		if (!dhcp(mac, &l)) {
 			net_apply(&l);
@@ -904,6 +939,9 @@ int main(void)
 	}
 	read_small("/etc/hostname", host, sizeof(host));
 	host[strcspn(host, " \t\r\n")] = 0;
+	for (n = 0; host[n]; n++)	/* goes into JSON unescaped */
+		if (!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_", host[n]))
+			host[n] = '_';
 	/* own id: the camera's regular MQTT client must not be kicked off */
 	snprintf(cid, sizeof(cid), "%s-wake", c.client[0] ? c.client : (host[0] ? host : "thingino"));
 	if (mqtt_connect(s, &c, cid)) {

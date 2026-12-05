@@ -1,6 +1,7 @@
 config BR2_PACKAGE_WAKE_NOTIFY
 	bool "Wake notification over MQTT (fast boot)"
 	depends on BR2_PACKAGE_THINGINO_FASTBOOT
+	depends on BR2_PACKAGE_XR871_BRIDGE
 	help
 	  For battery cameras with the fast boot path: right after the first
 	  JPEG, wakenotify waits for the wake reason, brings the WiFi up
@@ -9,6 +10,7 @@ config BR2_PACKAGE_WAKE_NOTIFY
 	  and publishes an event and that first JPEG to the MQTT broker of
 	  the WebUI's MQTT settings (/etc/send2.json: host, port, username,
 	  password, topic, topic_photo, send_photo). Plain TCP only (no TLS).
+	  Only the MQTT part goes into the fast boot config snapshot.
 
 	  Event (topic): {"event":"wake","reason":"pir","host":...,
 	  "uptime_ms":...,"photo":true}. Photo (topic_photo): the JPEG.
@@ -34,5 +36,7 @@ config BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD
 	  after the first JPEG, keeps the connections (the browser waits
 	  for its answer) and hands them to uhttpd once it listens (both
 	  share the ports with SO_REUSEPORT, thingino-uhttpd patch 0010).
+	  The relayed connections reach uhttpd from 127.0.0.1: do not list
+	  127.0.0.1 in webui.auth_bypass_ips.
 
 endif

@@ -346,8 +346,13 @@ static void run_after_jpeg(void)
 		if (!n || argv[0][0] != '/')
 			continue;
 		argv[n] = NULL;
-		if (n_run < 8)
-			run_pids[n_run++] = spawn(argv);
+		if (n_run >= 8) {
+			msg("fastinit: too many programs, not started: ");
+			msg(argv[0]);
+			msg("\n");
+			continue;
+		}
+		run_pids[n_run++] = spawn(argv);
 		msg("fastinit: started ");
 		msg(argv[0]);
 		msg("\n");
@@ -477,9 +482,10 @@ int main(void)
 	 */
 	build_id("/etc/os-release", id_fast, sizeof(id_fast));
 	build_id("/newroot/usr/lib/os-release", id_root, sizeof(id_root));
-	if (pid > 0 && (!id_fast[0] || strcmp(id_fast, id_root))) {
+	if ((pid > 0 || n_run) && (!id_fast[0] || strcmp(id_fast, id_root))) {
 		msg("fastinit: initramfs and root file system differ, normal boot\n");
-		kill(pid, SIGTERM);
+		if (pid > 0)
+			kill(pid, SIGTERM);
 		unlink("/run/timpsd.fast.pid");
 		while (n_run > 0)
 			if (run_pids[--n_run] > 0)

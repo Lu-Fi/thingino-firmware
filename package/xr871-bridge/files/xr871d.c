@@ -1144,7 +1144,20 @@ int main(int argc, char **argv)
 
 	while ((c = getopt(argc, argv, "bvd:c:l:h")) != -1) {
 		switch (c) {
-		case 'c': return ctl_client(optarg);
+		case 'c': {
+			/* "-c sleep 20" as well as "-c 'sleep 20'": the words
+			 * after the command belong to it */
+			static char cmd[256];
+			int i;
+
+			snprintf(cmd, sizeof(cmd), "%s", optarg);
+			for (i = optind; i < argc; i++) {
+				size_t l = strlen(cmd);
+
+				snprintf(cmd + l, sizeof(cmd) - l, " %s", argv[i]);
+			}
+			return ctl_client(cmd);
+		}
 		case 'b': bg = 1; break;
 		case 'v': verbose = 1; break;
 		case 'd': dev = optarg; break;
@@ -1249,7 +1262,9 @@ int main(int argc, char **argv)
 		}
 		boot_record();
 		write_wake();
-		if (pir_wake_pending && access(PIR_HOOK, X_OK) == 0) {
+		/* /run/lock: S00fastroot binds /run last, after /usr, /bin, /lib */
+		if (pir_wake_pending && stat("/run/lock", &st_dummy) == 0 &&
+		    access(PIR_HOOK, X_OK) == 0) {
 			pir_wake_pending = 0;
 			run_pir_hook("wake");
 		}

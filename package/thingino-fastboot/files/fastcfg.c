@@ -4,12 +4,15 @@
  * The fast path (initramfs /fastinit) starts timpsd before the jffs2 overlay
  * is mounted, so it cannot read /etc/timps.conf from there. This tool keeps
  * a copy of the files timpsd needs at start (timps.conf without comment
- * lines, the TLS certificate and key, and the files other packages list in
+ * lines, the TLS certificate and key, /etc/hostname, and the files other
+ * packages list in
  * /usr/share/thingino-fastboot/snapshot.d/<name>.list) in the last erase block of
  * the "fast" partition; fastinit reads it back (fastcfg_load, shared via fastcfg.h).
  *
  *   fastcfg save    write the snapshot when it differs from the stored one
- *                   (exit 0: unchanged, 3: written, 1: error)
+ *                   (exit 0: unchanged, 3: written and the streamer's files
+ *                   changed, 4: written, only other packages' files
+ *                   changed, 1: error)
  *   fastcfg show    print the stored entries (path, mode, size)
  *
  * Layout (mtd "fast", offset FASTCFG_OFFS, one 64 KiB block):
@@ -40,6 +43,7 @@
 
 static unsigned char blk[FASTCFG_SIZE];
 static size_t used = FASTCFG_HDR;
+static int n_entries;
 
 static int fast_is_mtd5(void)
 {
@@ -136,6 +140,7 @@ static int add(const char *path, const char *data, size_t len, mode_t mode)
 	memcpy(p + 8, path, pl);
 	memcpy(p + 8 + pl, data, len);
 	used += 8 + pl + len;
+	n_entries++;
 	return 0;
 }
 
@@ -167,7 +172,7 @@ static size_t strip_conf(const char *in, size_t len, char *out)
  */
 static int add_lists(void)
 {
-	char lp[300], line[256];
+	char lp[512], line[256];
 	struct dirent *de;
 	DIR *dir = opendir(SNAP_DIR);
 	int ret = 0;
@@ -195,13 +200,37 @@ static int add_lists(void)
 			d = read_file(line, &len, &mode);
 			if (!d)
 				continue;
-			ret = add(line, d, len, mode);
+			/* never at the cost of the streamer's files: skip it */
+			if (add(line, d, len, mode))
+				fprintf(stderr, "fastcfg: %s does not fit, skipped\n", line);
 			free(d);
 		}
 		fclose(f);
 	}
 	closedir(dir);
 	return ret;
+}
+
+/* end offset of the first k entries of a valid block, 0 when there are fewer */
+static size_t entries_end(const unsigned char *b, int k)
+{
+	size_t o = FASTCFG_HDR, len;
+
+	if (fastcfg_check(b, &len))
+		return 0;
+	while (k-- > 0) {
+		unsigned long sz;
+		unsigned pl;
+
+		if (o + 8 > FASTCFG_HDR + len)
+			return 0;
+		sz = fastcfg_get32(b + o);
+		pl = b[o + 6] | b[o + 7] << 8;
+		if (o + 8 + pl + sz > FASTCFG_HDR + len)
+			return 0;
+		o += 8 + pl + sz;
+	}
+	return o;
 }
 
 static int read_stored(unsigned char *buf)
@@ -222,8 +251,9 @@ static int cmd_save(void)
 	char crt[256], key[256], *conf, *s;
 	size_t len, sl;
 	mode_t mode;
-	int fd, i;
-	const char *paths[2];
+	int fd, i, n_streamer, streamer_same;
+	size_t e_cur, e_new;
+	const char *paths[3];
 
 #ifndef FASTCFG_HOST_TEST
 	if (!fast_is_mtd5()) {
@@ -271,7 +301,8 @@ static int cmd_save(void)
 	free(conf);
 	paths[0] = crt;
 	paths[1] = key;
-	for (i = 0; i < 2; i++) {
+	paths[2] = "/etc/hostname";	/* the streamer's OSD shows it */
+	for (i = 0; i < 3; i++) {
 		char *d = read_file(paths[i], &len, &mode);
 
 		if (!d)
@@ -282,6 +313,7 @@ static int cmd_save(void)
 		}
 		free(d);
 	}
+	n_streamer = n_entries;
 	if (add_lists())
 		goto big;
 	memcpy(blk, FASTCFG_MAGIC, 4);
@@ -293,6 +325,11 @@ static int cmd_save(void)
 		printf("fastcfg: snapshot unchanged (%u bytes)\n", (unsigned)used);
 		return 0;
 	}
+	/* did the files the fast streamer started with change? */
+	e_cur = entries_end(cur, n_streamer);
+	e_new = entries_end(blk, n_streamer);
+	streamer_same = e_cur && e_cur == e_new && !memcmp(cur + FASTCFG_HDR,
+						      blk + FASTCFG_HDR, e_new - FASTCFG_HDR);
 	/* mtdblock does the erase of the 64 KiB block */
 	fd = open(MTD_BLOCK, O_WRONLY | O_SYNC);
 	if (fd < 0 || pwrite(fd, blk, FASTCFG_SIZE, FASTCFG_OFFS) != FASTCFG_SIZE ||
@@ -306,7 +343,7 @@ static int cmd_save(void)
 		return 1;
 	}
 	printf("fastcfg: snapshot written (%u bytes)\n", (unsigned)used);
-	return 3;
+	return streamer_same ? 4 : 3;
 big:
 	fprintf(stderr, "fastcfg: files do not fit into %u bytes\n", FASTCFG_SIZE);
 	return 1;

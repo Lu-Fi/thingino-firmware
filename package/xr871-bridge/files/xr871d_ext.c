@@ -954,9 +954,26 @@ static void dbg_finish(int killed)
 		dbg_fd = -1;
 	}
 	if (dbg_pid > 0) {
-		if (killed)
+		/*
+		 * The output pipe closed: a shell exits right after, but a
+		 * command can keep running with its output elsewhere ("sleep
+		 * 100 >/dev/null"). Never block the heartbeat for it: give it
+		 * 200 ms, then end its process group.
+		 */
+		if (!killed) {
+			int i;
+
+			for (i = 0; i < 20 && waitpid(dbg_pid, &st, WNOHANG) == 0; i++)
+				usleep(10000);
+			if (i == 20)
+				killed = 1;
+			else
+				dbg_pid = -dbg_pid;	/* reaped */
+		}
+		if (dbg_pid > 0) {
 			kill(-dbg_pid, SIGKILL);
-		waitpid(dbg_pid, &st, 0);
+			waitpid(dbg_pid, &st, 0);
+		}
 		dbg_pid = -1;
 	}
 	n = snprintf(b, sizeof(b), killed ? "exit killed" : "exit %d",

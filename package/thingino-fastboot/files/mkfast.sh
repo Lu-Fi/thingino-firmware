@@ -110,8 +110,11 @@ f=$(resolve /usr/lib/os-release) && add_file /etc/os-release "$f" 644
 #   elf PATH         a program and the libraries it needs
 #   file PATH        a file (skipped when the target has none)
 #   run PATH [ARGS]  like elf; fastinit starts it after the first JPEG
+#   early PATH [ARGS] like elf; fastinit starts it right after the streamer
 RUN=$W/fastinit.run
+EARLY=$W/fastinit.early
 : >"$RUN"
+: >"$EARLY"
 for list in "$T"/usr/share/thingino-fastboot/fast.d/*.list; do
 	[ -f "$list" ] || continue
 	while read -r kind path args; do
@@ -122,12 +125,17 @@ for list in "$T"/usr/share/thingino-fastboot/fast.d/*.list; do
 				add_elf "$path"
 				echo "$path $args" >>"$RUN"
 				;;
+			early)
+				add_elf "$path"
+				echo "$path $args" >>"$EARLY"
+				;;
 			"" | "#"*) ;;
 			*) echo "mkfast: ${list##*/}: unknown entry '$kind'" >&2; exit 1 ;;
 		esac
 	done <"$list"
 done
 [ -s "$RUN" ] && add_file /etc/fastinit.run "$RUN" 644
+[ -s "$EARLY" ] && add_file /etc/fastinit.early "$EARLY" 644
 
 add_file /init "$FASTINIT" 755
 

@@ -13,8 +13,12 @@
  * uhttpd can bind while webhold still listens. As soon as another socket
  * listens on a held port (/proc/net/tcp), webhold accepts what is queued,
  * closes its listeners and relays each held connection to the web server on
- * 127.0.0.1. TLS goes through as plain bytes. As a fallback for a web server
- * without SO_REUSEPORT, the start of S60uhttpd also releases the ports.
+ * 127.0.0.1. TLS goes through as plain bytes. Fallback for a web server
+ * without SO_REUSEPORT: 1.5 s after S60uhttpd started (its first bind then
+ * failed; S60uhttpd retries HTTP-only 3 s later), the ports are released.
+ *
+ * Relayed connections reach uhttpd from 127.0.0.1: do not put 127.0.0.1
+ * into webui.auth_bypass_ips while webhold is on.
  *
  * usage: webhold [port ...]    (default: 80 443)
  */
@@ -30,6 +34,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,6 +43,8 @@
 #define HOLD_MS		120000	/* give up when no web server starts */
 #define CONNECT_MS	30000	/* wait for uhttpd to answer after the release */
 #define IDLE_MS		60000	/* relayed connections without traffic */
+#define SEND_MS		2000	/* a stuck peer must not hold the others */
+#define S60_GRACE_MS	1500	/* S60uhttpd seen, no second listener yet */
 
 static long now_ms(void)
 {
@@ -198,6 +205,11 @@ static int connect_local(int port)
 		close(s);
 		return -1;
 	}
+	{
+		struct timeval tv = { SEND_MS / 1000, 0 };
+
+		setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	}
 	return s;
 }
 
@@ -239,12 +251,22 @@ int main(int argc, char **argv)
 	}
 
 	/* hold: the kernel completes the handshakes, nobody accepts */
-	while (!other_listener(ports, ls, np) && !web_server_starting()) {
-		if (now_ms() - t0 > HOLD_MS) {
-			logk("no web server after %d s, giving up", HOLD_MS / 1000);
-			break;
+	{
+		long s60 = 0;
+
+		while (!other_listener(ports, ls, np)) {
+			if (!s60 && web_server_starting())
+				s60 = now_ms();
+			if (s60 && now_ms() - s60 > S60_GRACE_MS) {
+				logk("S60uhttpd runs but nothing shares the ports, releasing");
+				break;
+			}
+			if (now_ms() - t0 > HOLD_MS) {
+				logk("no web server after %d s, giving up", HOLD_MS / 1000);
+				break;
+			}
+			usleep(50000);
 		}
-		usleep(50000);
 	}
 
 	/* release: take what is queued, free the ports for uhttpd */
@@ -257,6 +279,11 @@ int main(int argc, char **argv)
 
 			if (c < 0)
 				break;
+			{
+				struct timeval tv = { SEND_MS / 1000, 0 };
+
+				setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+			}
 			cs[nc].c = c;
 			cs[nc].s = -1;
 			cs[nc].port = ports[i];

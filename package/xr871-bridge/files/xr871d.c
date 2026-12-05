@@ -130,6 +130,8 @@ static volatile sig_atomic_t stop;
 static unsigned long n_tx_hb, n_rx, n_rx_bad;
 static long first_reply_ms = -1;
 static int clock_set;
+static long next_time_sync;	/* next T30_TIME to the XR871 */
+
 static int boot_logged;
 static int ctl = -1;
 static int bridge_fw;		/* XR871 runs the ABUS bridge firmware */
@@ -341,6 +343,33 @@ static void set_clock_ms(const uint8_t *p)
 		clock_set = 1;
 		logk("clock set from XR871: %lld", (long long)tv.tv_sec);
 	}
+}
+
+#define T30_TIME 0xdf
+
+/*
+ * After an NTP sync (/run/sync_success, from Thingino's ntpd callback) the
+ * XR871 gets our time: it counts on while we sleep and hands it back at the
+ * next power-on (XR_TIME), so the first picture has the right time. Every
+ * 10 minutes, and before a sleep. A bridge firmware before ap36 ignores it.
+ */
+static void send_time(long now)
+{
+	struct timeval tv;
+	struct stat st;
+	uint64_t ms;
+	uint8_t p[8];
+	int i;
+
+	if (!bridge_fw || stat("/run/sync_success", &st) != 0 || gettimeofday(&tv, NULL))
+		return;
+	ms = (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+	if (ms < 1609459200000ULL)	/* before 2021: not a real time */
+		return;
+	for (i = 0; i < 8; i++)
+		p[i] = (uint8_t)(ms >> (8 * i));
+	send_frame(T30_TIME, 0, p, 8);
+	next_time_sync = now + 600000;
 }
 
 static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen);
@@ -733,6 +762,7 @@ static void ctl_input(void)
 	if (!strncmp(c, "sleep", 5)) {
 		secs = strtoul(c + 5, NULL, 0);
 		logk("sleep requested (wake timer %lu s)", secs);
+		send_time(now_ms());
 		sync();
 		p[0] = secs; p[1] = secs >> 8; p[2] = secs >> 16; p[3] = secs >> 24;
 		send_frame(0x83, 0, p, 4);
@@ -1144,7 +1174,20 @@ int main(int argc, char **argv)
 
 	while ((c = getopt(argc, argv, "bvd:c:l:h")) != -1) {
 		switch (c) {
-		case 'c': return ctl_client(optarg);
+		case 'c': {
+			/* "-c sleep 20" as well as "-c 'sleep 20'": the words
+			 * after the command belong to it */
+			static char cmd[256];
+			int i;
+
+			snprintf(cmd, sizeof(cmd), "%s", optarg);
+			for (i = optind; i < argc; i++) {
+				size_t l = strlen(cmd);
+
+				snprintf(cmd + l, sizeof(cmd) - l, " %s", argv[i]);
+			}
+			return ctl_client(cmd);
+		}
 		case 'b': bg = 1; break;
 		case 'v': verbose = 1; break;
 		case 'd': dev = optarg; break;
@@ -1249,7 +1292,11 @@ int main(int argc, char **argv)
 		}
 		boot_record();
 		write_wake();
-		if (pir_wake_pending && access(PIR_HOOK, X_OK) == 0) {
+		if (now >= next_time_sync)
+			send_time(now);
+		/* /run/lock: S00fastroot binds /run last, after /usr, /bin, /lib */
+		if (pir_wake_pending && stat("/run/lock", &st_dummy) == 0 &&
+		    access(PIR_HOOK, X_OK) == 0) {
 			pir_wake_pending = 0;
 			run_pir_hook("wake");
 		}

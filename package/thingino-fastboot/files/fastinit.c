@@ -282,6 +282,28 @@ bad:
 	msg("fastcfg: no valid snapshot, using the built-in config\n");
 }
 
+/*
+ * The kernel has no host name yet (inittab sets it much later): the
+ * streamer would put the default into its OSD. /etc/hostname is the one of
+ * the snapshot, else the one built into the initramfs.
+ */
+static void set_hostname(void)
+{
+	char h[65];
+	int fd = open("/etc/hostname", O_RDONLY), n;
+
+	if (fd < 0)
+		return;
+	n = read(fd, h, sizeof(h) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	h[n] = 0;
+	h[strcspn(h, " \t\r\n")] = 0;
+	if (h[0])
+		sethostname(h, strlen(h));
+}
+
 static pid_t spawn(char *const argv[])
 {
 	pid_t pid = fork();
@@ -314,8 +336,9 @@ static pid_t spawn(char *const argv[])
 }
 
 /*
- * Programs other packages put into the initramfs to run once the first JPEG
- * is there (mkfast.sh writes /etc/fastinit.run from their "run" lines): one
+ * Programs other packages put into the initramfs: /etc/fastinit.early right
+ * after the streamer, /etc/fastinit.run once the first JPEG is there
+ * (mkfast.sh writes them from the "early" and "run" lines): one
  * command per line, arguments split at blanks, no quoting. They start in the
  * order of the file and are not waited for; they must stay in the foreground
  * (fastinit already detaches them) so that a build mismatch can stop them.
@@ -323,10 +346,10 @@ static pid_t spawn(char *const argv[])
 static pid_t run_pids[8];
 static int n_run;
 
-static void run_after_jpeg(void)
+static void run_list(const char *list)
 {
 	char line[256], *argv[9];
-	FILE *f = fopen("/etc/fastinit.run", "r");
+	FILE *f = fopen(list, "r");
 
 	if (!f)
 		return;
@@ -346,8 +369,13 @@ static void run_after_jpeg(void)
 		if (!n || argv[0][0] != '/')
 			continue;
 		argv[n] = NULL;
-		if (n_run < 8)
-			run_pids[n_run++] = spawn(argv);
+		if (n_run >= 8) {
+			msg("fastinit: too many programs, not started: ");
+			msg(argv[0]);
+			msg("\n");
+			continue;
+		}
+		run_pids[n_run++] = spawn(argv);
 		msg("fastinit: started ");
 		msg(argv[0]);
 		msg("\n");
@@ -377,8 +405,12 @@ static pid_t __attribute__((unused)) fast_path(void)
 	}
 
 	fastcfg_load();
+	set_hostname();
 	pid = spawn(timps);
 	mark("timpsd");
+	/* light helpers the picture depends on (xr871d sets the clock for
+	 * the OSD before the first frame) */
+	run_list("/etc/fastinit.early");
 	snprintf(buf, sizeof(buf), "fastinit: timpsd pid %d\n", (int)pid);
 	msg(buf);
 	snprintf(buf, sizeof(buf), "%d\n", (int)pid);
@@ -411,7 +443,7 @@ static pid_t __attribute__((unused)) fast_path(void)
 			usleep(5000);
 		}
 	}
-	run_after_jpeg();
+	run_list("/etc/fastinit.run");
 	return pid;
 }
 
@@ -477,9 +509,10 @@ int main(void)
 	 */
 	build_id("/etc/os-release", id_fast, sizeof(id_fast));
 	build_id("/newroot/usr/lib/os-release", id_root, sizeof(id_root));
-	if (pid > 0 && (!id_fast[0] || strcmp(id_fast, id_root))) {
+	if ((pid > 0 || n_run) && (!id_fast[0] || strcmp(id_fast, id_root))) {
 		msg("fastinit: initramfs and root file system differ, normal boot\n");
-		kill(pid, SIGTERM);
+		if (pid > 0)
+			kill(pid, SIGTERM);
 		unlink("/run/timpsd.fast.pid");
 		while (n_run > 0)
 			if (run_pids[--n_run] > 0)

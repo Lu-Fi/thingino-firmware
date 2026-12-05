@@ -303,19 +303,20 @@ int main(void)
 	mkdir("/tmp", 01777);
 	mark("start");
 
+	/* the same lists S11modules loads later (it finds them loaded) */
+	load_list("/etc/modules.d/20-isp");
+	load_list("/etc/modules.d/30-sensor");
+	mark("modules");
+
 	/*
-	 * Audio codec power-up takes ~0.7 s, almost all of it sleeping: start
-	 * it first, in a child (timps opens the audio input late).
+	 * Audio codec power-up takes ~1 s: in a child, after the video
+	 * modules (started first it holds their loading back by that long;
+	 * timps waits for /dev/dsp).
 	 */
 	if (fork() == 0) {
 		load_list("/etc/modules.d/40-audio");
 		_exit(0);
 	}
-
-	/* the same lists S11modules loads later (it finds them loaded) */
-	load_list("/etc/modules.d/20-isp");
-	load_list("/etc/modules.d/30-sensor");
-	mark("modules");
 
 	fastcfg_load();
 	pid = spawn(timps);

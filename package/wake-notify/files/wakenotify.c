@@ -6,14 +6,15 @@
  * JPEG, seconds before the normal network setup. It
  *   1. fetches the first JPEG from the streamer on localhost (in a child,
  *      while the rest goes on: it takes ~0.3 s for a 0.5 MB night picture),
- *   2. waits for the wake reason (WN_REASON_FILE, e.g. written by xr871d)
+ *   2. on every wake: waits for the WiFi link (WN_LINK_FILE "link=up", if
+ *      set), brings WN_IFACE up and sets the last lease
+ *      (/etc/wakenotify.lease, written by the udhcpc hook; the XR871
+ *      bridge firmware renews it while the T30 sleeps). Without one, or
+ *      when the broker cannot be reached with it, its own DHCP exchange
+ *      (the same client id as busybox udhcpc, so the later ifup keeps the
+ *      lease),
+ *   3. waits for the wake reason (WN_REASON_FILE, e.g. written by xr871d)
  *      and stops unless it is one of WN_REASONS (default "pir key"),
- *   3. waits for the WiFi link (WN_LINK_FILE "link=up", if set), brings
- *      WN_IFACE up and sets the last lease (/etc/wakenotify.lease, written
- *      by the udhcpc hook; the XR871 bridge firmware renews it while the
- *      T30 sleeps). Without one, or when the broker cannot be reached with
- *      it, its own DHCP exchange (the same client id as busybox udhcpc, so
- *      the later ifup keeps the lease),
  *   4. publishes an event to the MQTT topic and the JPEG to the photo topic
  *      of /etc/send2.json (the WebUI MQTT settings; QoS 1, plain TCP).
  * Timing goes to the kernel log; credentials never do.
@@ -838,69 +839,68 @@ int main(void)
 	size_t jlen = 0;
 	char why[32], cid[208], host[64] = "", ev[256];
 	long t0 = now_ms(), end = t0 + DEADLINE_MS;
-	int s, n, jfd;
+	int s, n, jfd, notify, have_lease;
 
 	signal(SIGPIPE, SIG_IGN);
-	if (conf_read(&c) || !c.host[0] || !c.topic[0]) {
-		logk("no MQTT host/topic in " CONF ", nothing to do");
-		return 0;
+	notify = !conf_read(&c) && c.host[0] && c.topic[0];
+	if (!notify)
+		logk("no MQTT host/topic in " CONF ", network only");
+	else if (c.use_ssl) {
+		logk("MQTT over TLS is not supported here, network only");
+		notify = 0;
 	}
-	if (c.use_ssl) {
-		logk("MQTT over TLS is not supported here, skipped");
-		return 0;
-	}
-	jfd = c.send_photo && c.topic_photo[0] ? jpeg_start() : -1;
+	jfd = notify && c.send_photo && c.topic_photo[0] ? jpeg_start() : -1;
 
-	/* wake reason and WiFi link, whichever comes first */
+	/*
+	 * The network comes up on every wake, seconds before ifup: the
+	 * notification and the early web listener (webhold) need it.
+	 */
 	why[0] = 0;
-	while (now_ms() < end) {
-		if (!why[0]) {
+	while (now_ms() < end && !link_up()) {
+		if (!why[0])
 			reason(why, sizeof(why));
-			if (why[0]) {
-				logk("wake reason %s", why);
-				if (!reason_wanted(why)) {
-					if (jpid > 0)
-						kill(jpid, SIGTERM);
-					return 0;
-				}
-			}
-		}
-		if (why[0] && link_up())
-			break;
 		usleep(10000);
 	}
-	if (!why[0] || !link_up()) {
-		logk("no %s, giving up", why[0] ? "WiFi link" : "wake reason");
-		return 1;
-	}
-	logk("WiFi link up");
-
 	s = socket(AF_INET, SOCK_DGRAM, 0);
-	if (s < 0 || if_up(s, mac)) {
-		logk("cannot bring " WN_IFACE " up");
-		return 1;
+	if (!link_up() || s < 0 || if_up(s, mac)) {
+		logk("no WiFi link / cannot bring " WN_IFACE " up");
+		goto stop;
 	}
 	close(s);
 	s = -1;
-	if (!lease_read(&l)) {
+	have_lease = !lease_read(&l);
+	if (have_lease) {
 		net_apply(&l);
 		logk("address %s (last lease)", inet_ntoa(*(struct in_addr *)&l.ip));
-		s = tcp_connect(c.host, c.port, 1500);
-		if (s < 0)
-			logk("broker not reachable with the last lease, trying DHCP");
-	}
-	if (s < 0) {
-		if (dhcp(mac, &l)) {
-			logk("no DHCP lease");
-			return 1;
-		}
+	} else if (!dhcp(mac, &l)) {
 		net_apply(&l);
 		logk("address %s (DHCP)", inet_ntoa(*(struct in_addr *)&l.ip));
-		s = tcp_connect(c.host, c.port, 5000);
+	} else {
+		logk("no DHCP lease");
+		goto stop;
+	}
+
+	while (!why[0] && now_ms() < end) {
+		reason(why, sizeof(why));
+		if (!why[0])
+			usleep(10000);
+	}
+	logk("wake reason %s", why[0] ? why : "unknown");
+	if (!notify || !why[0] || !reason_wanted(why))
+		goto stop;
+
+	s = tcp_connect(c.host, c.port, have_lease ? 1500 : 5000);
+	if (s < 0 && have_lease) {
+		logk("broker not reachable with the last lease, trying DHCP");
+		if (!dhcp(mac, &l)) {
+			net_apply(&l);
+			logk("address %s (DHCP)", inet_ntoa(*(struct in_addr *)&l.ip));
+			s = tcp_connect(c.host, c.port, 5000);
+		}
 	}
 	if (s < 0) {
 		logk("cannot reach the broker");
-		return 1;
+		goto stop;
 	}
 	read_small("/etc/hostname", host, sizeof(host));
 	host[strcspn(host, " \t\r\n")] = 0;
@@ -932,5 +932,9 @@ int main(void)
 	send_all(s, "\xe0\x00", 2);	/* DISCONNECT */
 	close(s);
 	free(jpeg);
+	return 0;
+stop:
+	if (jpid > 0)
+		kill(jpid, SIGTERM);
 	return 0;
 }

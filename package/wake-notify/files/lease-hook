@@ -1,0 +1,17 @@
+#!/bin/sh
+# udhcpc hook (package wake-notify): remember the WiFi lease, so that
+# wakenotify can use the address right away on the next wake. The XR871
+# bridge firmware renews this lease while the T30 sleeps. Written only when
+# it changed (jffs2 overlay; fastcfg copies it into its snapshot).
+[ "$interface" = "@IFACE@" ] || exit 0
+case "$1" in
+	bound | renew) ;;
+	*) exit 0 ;;
+esac
+F=/etc/wakenotify.lease
+new="ip=$ip
+mask=$subnet
+router=${router%% *}
+dns=${dns%% *}"
+[ "$(cat "$F" 2>/dev/null)" = "$new" ] && exit 0
+printf '%s\n' "$new" >"$F.tmp" && mv "$F.tmp" "$F"

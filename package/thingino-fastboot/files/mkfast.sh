@@ -105,6 +105,30 @@ for e in timps.conf TZ hostname passwd group; do
 done
 f=$(resolve /usr/lib/os-release) && add_file /etc/os-release "$f" 644
 
+# Other packages add to the initramfs with lists in
+# /usr/share/thingino-fastboot/fast.d/*.list, one entry per line:
+#   elf PATH         a program and the libraries it needs
+#   file PATH        a file (skipped when the target has none)
+#   run PATH [ARGS]  like elf; fastinit starts it after the first JPEG
+RUN=$W/fastinit.run
+: >"$RUN"
+for list in "$T"/usr/share/thingino-fastboot/fast.d/*.list; do
+	[ -f "$list" ] || continue
+	while read -r kind path args; do
+		case "$kind" in
+			elf) add_elf "$path" ;;
+			file) f=$(resolve "$path") && add_file "$path" "$f" 644 ;;
+			run)
+				add_elf "$path"
+				echo "$path $args" >>"$RUN"
+				;;
+			"" | "#"*) ;;
+			*) echo "mkfast: ${list##*/}: unknown entry '$kind'" >&2; exit 1 ;;
+		esac
+	done <"$list"
+done
+[ -s "$RUN" ] && add_file /etc/fastinit.run "$RUN" 644
+
 add_file /init "$FASTINIT" 755
 
 "$GEN" "$L" >"$W/fast.cpio"

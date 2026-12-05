@@ -80,6 +80,7 @@
  * verified from a flash dump without a serial console.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <fcntl.h>
@@ -186,6 +187,7 @@ static void write_str(const char *path, const char *s);
 static void probe_ready(void);
 static uint32_t wake_reason;
 static int wake_pending_write;
+static int pir_wake_pending;
 static long next_hb;		/* next heartbeat due (also kept during long commands) */
 static const char *xlog_file;	/* -l: XR871 log lines to a file instead of syslog */
 static void handle_ext(uint8_t cmd, uint16_t param, const uint8_t *p, uint16_t plen);
@@ -376,8 +378,10 @@ static void handle_frame(const uint8_t *b, int len)
 			wake_reason = b[12] | b[13] << 8 | b[14] << 16 | (uint32_t)b[15] << 24;
 			wake_pending_write = 1;
 			logk("wake source 0x%08x", (unsigned)wake_reason);
+			/* started from the fast boot initramfs the hook is not
+			 * there yet (S00fastroot binds /usr later): run it then */
 			if (wake_reason == 0x101)
-				run_pir_hook("wake");
+				pir_wake_pending = 1;
 		}
 		send_version();
 		break;
@@ -554,14 +558,19 @@ static const char *wake_name(uint32_t r)
 	}
 }
 
-/* /run is a tmpfs mounted by "mount -a" after we start: wait for it */
+/*
+ * /run is a tmpfs mounted by "mount -a" after we start: wait for it. Started
+ * from the fast boot initramfs (/run/fastboot) its /run is usable at once and
+ * S00fastroot copies the file to the real /run later.
+ */
 static void write_wake(void)
 {
 	struct stat st;
 	const char *n;
 	FILE *f;
 
-	if (!wake_pending_write || stat("/run/lock", &st) != 0)
+	if (!wake_pending_write ||
+	    (stat("/run/lock", &st) != 0 && stat("/run/fastboot", &st) != 0))
 		return;
 	f = fopen("/run/xr871d.wake", "w");
 	if (!f)
@@ -1091,6 +1100,41 @@ static void usage(void)
 		"      sleep [s] | stay | wifi | probe | ap <ssid> [psk] | sta | scan\n");
 }
 
+/*
+ * 1 when another process with this name runs already: the fast boot
+ * initramfs, inittab and F00xr871d can each start us; only one may use the
+ * link.
+ */
+static int already_running(const char *name)
+{
+	char p[64], comm[32];
+	struct dirent *de;
+	DIR *d = opendir("/proc");
+	pid_t self = getpid();
+	int found = 0;
+
+	if (!d)
+		return 0;
+	while (!found && (de = readdir(d))) {
+		FILE *f;
+		pid_t pid = (pid_t)atoi(de->d_name);
+
+		if (pid <= 0 || pid == self)
+			continue;
+		snprintf(p, sizeof(p), "/proc/%d/comm", (int)pid);
+		f = fopen(p, "r");
+		if (!f)
+			continue;
+		if (fgets(comm, sizeof(comm), f)) {
+			comm[strcspn(comm, "\n")] = 0;
+			found = !strcmp(comm, name);
+		}
+		fclose(f);
+	}
+	closedir(d);
+	return found;
+}
+
 int main(int argc, char **argv)
 {
 	long next_hello, last_rx = 0;
@@ -1109,6 +1153,10 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (already_running("xr871d")) {
+		fprintf(stderr, "xr871d: already running\n");
+		return 0;
+	}
 	if (bg) {
 		pid_t p = fork();
 		if (p < 0)
@@ -1201,6 +1249,10 @@ int main(int argc, char **argv)
 		}
 		boot_record();
 		write_wake();
+		if (pir_wake_pending && access(PIR_HOOK, X_OK) == 0) {
+			pir_wake_pending = 0;
+			run_pir_hook("wake");
+		}
 		{
 			static long long next_standby;
 

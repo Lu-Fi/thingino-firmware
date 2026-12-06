@@ -4,6 +4,16 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Stack guard diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0118
+  + `BR2_THINGINO_DIAG_STACKGUARD` (needs `BR2_THINGINO_DIAG_KDEBUG`, kernel 3.10). A bad preempt_count at
+  softirq entry/exit ("huh, entered softirq ..."), after a hard IRQ handler, or an overwritten STACK_END_MAGIC
+  now prints the raw thread_info, canary, stack_not_used, the lowest 64 stack words and the current task and
+  panics (own call site per path, kept by the 0117 sled and rstdiag) instead of repairing the count.
+  `/proc/diag_stackmin` shows the minimum free kernel stack (all threads, kernel threads, at hard-IRQ entry);
+  `S41diag-sampler` logs its first line. jz_wdt pre-timeout: a >= 60 s watchdog whose userspace feeder is
+  silent for timeout - 18 s dumps `show_state()` and panics before the hardware bite (sysupgrade's 30/10 s
+  watchdog is not watched; `/sys/module/jz_wdt/parameters/diag_pretimeout` and `diag_pretimeout_margin`). RCU stall timeout 21 s.
+
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp aa42af3cd, open-tx-isp 5a6dcda92; was faa3d1c85 /
   87d8dbcc5): T32 sensor fps word and anti-flicker on the live AE (Lu-Fi/openimp#1355), Helix ring zeroing (#1275).
   T41 kernel patch 0005 is present, as required for openimp >= 993834c23.

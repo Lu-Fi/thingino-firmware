@@ -191,9 +191,13 @@ $(FAST_BIN): $(ROOTFS_BIN)
 # Kernel command line of the falcon boot: the U-Boot env values plus the
 # camera's extra arguments; the ramdisk ("rootfs" in the tag) is the fast
 # partition, the root file system stays mtdblock4.
-$(ZRT_TAG_BIN): $(U_BOOT_ENV_TXT) $(KERNEL_BIN) $(FAST_BIN)
+# osmem, rmem and init are appended to uenv.txt by the U-Boot pre-build hooks
+$(ZRT_TAG_BIN): $(U_BOOT_ENV_TXT) $(U_BOOT_BIN) $(KERNEL_BIN) $(FAST_BIN)
 	@$(TEAL) "$@"
 	env_val() { sed -n "s/^$$1=//p" $(U_BOOT_ENV_TXT) | tail -n 1; }; \
+	for k in osmem rmem init serialport baudrate; do \
+		[ -n "$$(env_val $$k)" ] || { echo "$(U_BOOT_ENV_TXT): no $$k for the Zeratul tag" >&2; exit 1; }; \
+	done; \
 	python3 $(FASTBOOT_PKGDIR)/mkzrttag.py -o $@ \
 		--cmdline "mem=$$(env_val osmem) rmem=$$(env_val rmem) console=$$(env_val serialport),$$(env_val baudrate)n8 panic=$$(env_val panic_timeout) root=/dev/mtdblock$(ROOTFS_MTD_NUM) rootfstype=squashfs init=$$(env_val init) mtdparts=$(UBOOT_FLASH_CONTROLLER):$(U_BOOT_SIZE_KB)k(boot),$(UB_ENV_SIZE_KB)k(env),$(BACKUP_SIZE_KB)k(backup),$(KERNEL_SIZE_KB)k(kernel),$(ROOTFS_SIZE_KB)k(rootfs),$(MTDPARTS_FAST)$(DATA_SIZE_KB)k(data),$(FLASH_SIZE_KB)k@0(all) $(subst ",,$(call fastboot_cfg,CMDLINE,quiet cca=3))" \
 		--kernel $(KERNEL_PARTITION_SIZE)@$(KERNEL_OFFSET) \

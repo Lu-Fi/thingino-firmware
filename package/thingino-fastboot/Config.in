@@ -1,6 +1,10 @@
 config BR2_PACKAGE_THINGINO_FASTBOOT
 	bool "Fast boot (falcon SPL + initramfs video path)"
 	depends on BR2_THINGINO_UBOOT_VERSION_CUSTOM_FORK
+	depends on BR2_SOC_FAMILY = "t30"
+	depends on BR2_THINGINO_FLASH_NOR
+	depends on !BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT
+	depends on BR2_PACKAGE_THINGINO_STREAMER_TIMPS
 	help
 	  Boots straight from the SPL into Linux (U-Boot falcon mode with a
 	  Zeratul tag at 0x40000 of the 320K boot partition) and starts the
@@ -8,13 +12,15 @@ config BR2_PACKAGE_THINGINO_FASTBOOT
 	  overlay are mounted, so the first picture is ready seconds earlier.
 
 	  Needs a U-Boot with the Zeratul loader (gtxaspec/u-boot
-	  ingenic-t-series, T30: the t30-zrt-v2 series), selected by the camera
+	  ingenic-t-series, T30: the t30-zrt-v3 series), selected by the camera
 	  profile. Changes the flash layout: boot 320K, kernel and rootfs
 	  with fixed sizes and a "fast" partition between rootfs and data
 	  (lzop initramfs + fastcfg config snapshot in its last 64 KiB).
 	  Moving a camera to it needs one full image write.
 
-	  Tested on the ABUS PPIC90520 (T30N, IMX307, timps).
+	  T30 with SPI NOR (64 KiB erase blocks) and the timps streamer only:
+	  the SPL loader, the fixed mtd4/mtd5 layout and the fast path are
+	  built for that. Tested on the ABUS PPIC90520 (T30N, IMX307).
 
 if BR2_PACKAGE_THINGINO_FASTBOOT
 

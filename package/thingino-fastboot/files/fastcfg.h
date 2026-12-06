@@ -4,6 +4,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #ifndef FASTCFG_OFFS	/* last 64 KiB block of mtd "fast" (size - 64 KiB) */
 #define FASTCFG_OFFS	0x1f0000
@@ -25,6 +28,35 @@ static inline unsigned long fastcfg_get32(const unsigned char *p)
 {
 	return p[0] | p[1] << 8 | (unsigned long)p[2] << 16 |
 	       (unsigned long)p[3] << 24;
+}
+
+/*
+ * 1 when /proc/mtd has the fast boot layout this package is built for:
+ * mtd4 "rootfs", mtd5 "fast" large enough for the snapshot block, both with
+ * 64 KiB erase blocks.
+ */
+static inline int fastcfg_layout_ok(void)
+{
+	char line[128];
+	FILE *f = fopen("/proc/mtd", "r");
+	int ok = 0;
+
+	if (!f)
+		return 0;
+	while (fgets(line, sizeof(line), f)) {
+		char *e;
+		unsigned long sz = strtoul(line + 5, &e, 16);
+		unsigned long er = strtoul(e, NULL, 16);
+
+		if (!strncmp(line, "mtd4:", 5) && strstr(line, "\"rootfs\"") &&
+		    er == FASTCFG_SIZE)
+			ok |= 1;
+		if (!strncmp(line, "mtd5:", 5) && strstr(line, "\"fast\"") &&
+		    er == FASTCFG_SIZE && sz >= FASTCFG_OFFS + FASTCFG_SIZE)
+			ok |= 2;
+	}
+	fclose(f);
+	return ok == 3;
 }
 
 /* zlib CRC-32 */

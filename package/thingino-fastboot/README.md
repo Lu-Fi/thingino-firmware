@@ -6,7 +6,7 @@ against 10.4 s with the plain profile (Linux starts at 0.55 s).
 
 ## How it boots
 
-1. Boot ROM, TPL, SPL of gtxaspec/u-boot (T30: the `t30-zrt-v2` series of Lu-Fi/u-boot). The SPL
+1. Boot ROM, TPL, SPL of gtxaspec/u-boot (T30: the `t30-zrt-v3` series of Lu-Fi/u-boot, gtxaspec/u-boot#3). The SPL
    reads the Zeratul tag at 0x40000, loads the LZO kernel and the lzop
    ramdisk from the "fast" partition (quad SPI, write-back cache, kernel
    data CRC, optional lzop checksums of the ramdisk, fallback to one data
@@ -19,13 +19,14 @@ against 10.4 s with the plain profile (Linux starts at 0.55 s).
    background; the .ko files are dropped from the RAM after loading),
    restores the config snapshot, starts `timpsd` and waits for its first
    localhost JPEG (at most 2 s). Then Thingino's `/init` runs on the root.
-3. The normal boot adopts the running timpsd (`S95timps`). `S96fastcfg`
+3. The normal boot adopts the running timpsd (`S95timps`). `S00fastroot`
    gives it the real system: its `/run` files (token) are copied into the
    real `/run`, and the real `/run`, `/tmp`, `/var`, `/mnt`, `/opt`, `/usr`,
    `/bin`, `/sbin`, `/lib` and `/etc` are bound over the ramdisk's (hook
-   scripts such as daynight, SD recordings, config writes). It refreshes
-   the snapshot; when the snapshot was out of date (first boot, power cut
-   before a save) it restarts the streamer with the real config.
+   scripts such as daynight, SD recordings, config writes). `S96fastcfg`
+   refreshes the snapshot; when the streamer's part of it was out of date
+   (first boot, power cut before a save) it restarts the streamer with the
+   real config.
 
 ## Flash layout (16 MB)
 
@@ -52,8 +53,10 @@ valid snapshot fastinit uses the copies built into the ramdisk.
 
 Other packages add files to the snapshot with
 `/usr/share/thingino-fastboot/snapshot.d/<package>.list` (one absolute path
-per line; missing files are skipped). A changed snapshot restarts the fast
-streamer once (`S96fastcfg`), also when only such a file changed.
+per line; missing files, and files that do not fit after the streamer's, are
+skipped). Only a change of the streamer's own files (timps.conf, the TLS
+pair, /etc/hostname) restarts the fast streamer (`S96fastcfg`, fastcfg exit
+3); a change of only such package files is saved without a restart (exit 4).
 
 ## Programs after the first JPEG
 

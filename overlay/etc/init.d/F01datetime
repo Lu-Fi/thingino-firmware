@@ -14,13 +14,16 @@ start() {
 	fi
 
 	build=$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")
-	# A clock already past the build time came from an RTC or was handed
-	# over before this script (e.g. by a companion chip): keep it. Only a
-	# clock behind the build (no RTC: 1970) is moved forward.
-	if [ -n "$build" ] && [ "$(date +%s)" -ge "$build" ]; then
-		log -c 240 -e "- $(date) (kept)"
-		return 0
-	fi
+	# keep a clock that is already past the build time (RTC, coprocessor)
+	case "$build" in
+		'' | *[!0-9]*) ;;
+		*)
+			if [ "$(date +%s)" -ge "$build" ]; then
+				log -c 240 -e "- $(date) (kept)"
+				return 0
+			fi
+			;;
+	esac
 
 	if date -u -s "@$build" >/dev/null; then
 		log -c 240 -e "- $(date) (fail-safe)"

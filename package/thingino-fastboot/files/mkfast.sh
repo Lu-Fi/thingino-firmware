@@ -39,7 +39,7 @@ resolve() {
 	[ -f "$T$p" ] && echo "$T$p"
 }
 
-add_file() {	# path-in-initramfs source mode
+add_file() { # path-in-initramfs source mode
 	case "$SEEN" in *" $1 "*) return 0 ;; esac
 	SEEN="$SEEN$1 "
 	echo "file $1 $2 $3 0 0" >>"$L"
@@ -55,16 +55,22 @@ find_lib() {
 	return 1
 }
 
-add_elf() {	# path-in-target: the file and, recursively, its NEEDED libraries
+add_elf() { # path-in-target: the file and, recursively, its NEEDED libraries
 	local src interp needed lib p
-	src=$(resolve "$1") || { echo "mkfast: $1 missing" >&2; exit 1; }
+	src=$(resolve "$1") || {
+		echo "mkfast: $1 missing" >&2
+		exit 1
+	}
 	case "$SEEN" in *" $1 "*) return 0 ;; esac
 	add_file "$1" "$src" 755
 	interp=$("$READELF" -lW "$src" | sed -n 's/.*Requesting program interpreter: \(.*\)\]/\1/p')
 	needed=$("$READELF" -dW "$src" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
 	[ -n "$interp" ] && add_elf "$interp"
 	for lib in $needed; do
-		p=$(find_lib "$lib") || { echo "mkfast: $lib (needed by $1) missing" >&2; exit 1; }
+		p=$(find_lib "$lib") || {
+			echo "mkfast: $lib (needed by $1) missing" >&2
+			exit 1
+		}
 		add_elf "$p"
 	done
 }
@@ -87,7 +93,10 @@ for list in 20-isp 30-sensor 40-audio; do
 		# modprobe treats - and _ alike; the list may use either
 		alt=$(echo "$name" | tr _ -)
 		ko=$(find "$T/lib/modules" \( -name "$name.ko" -o -name "$alt.ko" \) | head -n 1)
-		[ -n "$ko" ] || { echo "mkfast: module $name missing" >&2; exit 1; }
+		[ -n "$ko" ] || {
+			echo "mkfast: module $name missing" >&2
+			exit 1
+		}
 		echo "file /lib/modules/$name.ko $ko 644 0 0" >>"$L"
 	done
 done
@@ -130,7 +139,10 @@ for list in "$T"/usr/share/thingino-fastboot/fast.d/*.list; do
 				echo "$path $args" >>"$EARLY"
 				;;
 			"" | "#"*) ;;
-			*) echo "mkfast: ${list##*/}: unknown entry '$kind'" >&2; exit 1 ;;
+			*)
+				echo "mkfast: ${list##*/}: unknown entry '$kind'" >&2
+				exit 1
+				;;
 		esac
 	done <"$list"
 done

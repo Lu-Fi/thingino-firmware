@@ -1,25 +1,11 @@
 #!/bin/sh
-# Fast boot (thingino-fastboot): the programs that /fastinit started from the
-# initramfs (timpsd, and what other packages run after the first JPEG) keep
-# the initramfs as their root directory. Give them the real system as early
-# in rcS as possible, before their first hook runs:
-# - its /run files (token, lock) are copied into the real /run (files of the
-#   old initramfs cannot be bind-mounted);
-# - the real /etc, /tmp, /var, /opt, /usr and the /usr-based /bin, /sbin,
-#   /lib, /overlay and, last, /run are bound over their own: hook scripts
-#   (daynight, motion), /tmp files, library loads and config writes see the
-#   real system. /run comes last: xr871d takes /run/lock as "/etc is the
-#   real one" (WiFi credentials, ready pin);
-# - /mnt is made a shared mount first, so that an SD card mounted later
-#   also appears in its /mnt;
-# - the initramfs files are deleted first: their RAM comes back once the
-#   fast timpsd exits (what it has mapped stays until then).
+# Processes fastinit started from the initramfs (timpsd, early packages)
+# get the real system: their /run files are copied, the real directories
+# are bound over the initramfs ones (/run last), /mnt is shared.
 
 fast_root_bind() {
 	local r="$1" f d
-	# The initramfs is a ramfs that is never freed: drop its files (~3 MB).
-	# What the running timpsd has open or mapped stays until it exits;
-	# the real system is bound over these directories below anyway.
+	# the initramfs is a ramfs that is never freed: drop its files
 	for d in usr bin sbin lib etc; do
 		rm -rf "${r:?}/$d"/* 2>/dev/null
 	done
@@ -44,16 +30,16 @@ fast_root_bind() {
 
 case "$1" in
 	start)
-		# any process still in the initramfs leads to it (all share it)
 		for p in $(pidof timpsd xr871d xr871net wakenotify); do
-			[ -d "/proc/$p/root/etc" ] && ! [ "/proc/$p/root/etc" -ef /etc ] || continue
+			# only the initramfs has /newroot
+			[ -d "/proc/$p/root/newroot" ] && ! [ -d /newroot ] &&
+				! [ "/proc/$p/root/etc" -ef /etc ] || continue
 			fast_root_bind "/proc/$p/root" &&
 				echo "fast path: initramfs processes bound to the real system"
 			break
 		done
 		;;
-	stop | restart | reload)
-		;;
+	stop | restart | reload) ;;
 	*)
 		echo "Usage: $0 {start}"
 		exit 1

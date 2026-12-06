@@ -241,8 +241,13 @@ static void fastcfg_load(void)
 	size_t len, o;
 	unsigned long pl_len;
 	int n = 0;
-	int fd = open("/dev/mtd5", O_RDONLY);
+	int fd;
 
+	if (!fastcfg_layout_ok()) {
+		msg("fastinit: no fast boot layout in /proc/mtd, no snapshot\n");
+		return;
+	}
+	fd = open("/dev/mtd5", O_RDONLY);
 	if (fd < 0)
 		return;
 	if (pread(fd, b, FASTCFG_HDR, FASTCFG_OFFS) != FASTCFG_HDR)

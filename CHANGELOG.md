@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- ABUS PPIC90520 fast boot after the upstream review (themactep/thingino-firmware#2378) and U-Boot t30-zrt-v3
+  (gtxaspec/u-boot#3, pinned 0d2b9f30e): thingino-fastboot only for T30 + SPI NOR + timps, with a /proc/mtd layout
+  check in fastinit/fastcfg; sysupgrade checks the fast ramdisk before flashing, keeps the streamer running for an SD
+  download and cuts a downloaded tail instead of copying it; wakenotify never applies a stale lease after a cold boot;
+  webhold refuses to relay when webui.auth_bypass_ips covers 127.0.0.1; uhttpd SO_REUSEPORT only with webhold; the
+  Zeratul tag is built after U-Boot (env values); linux patch 0116 (mtdblock partition scan) dropped as a no-op.
+  cam3: 20/20 cold starts, first JPEG 0.82-0.96 s after kernel start, clock, audio and chn0 after chn1 OK.
 - sc5336 (T41) revision poll hardened after review (Lu-Fi/openimp#1195): ingenic-sdk patch 0013 now confirms 0x3040
   only with two equal consecutive valid reads, bounds the poll by real time (`rev_poll_ms`, jiffies, 0..100 ms,
   0 = one vendor read), keeps the confirmed revision per sensor instance (a confirmed 0x00 chip no longer waits or

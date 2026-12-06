@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- wpa_supplicant 2.12: backport hostap e7ded383e "Do not stall after a connection failure with multiple networks"
+  (package/all-patches/wpa_supplicant/2.12/0001). With two or more enabled networks a join failure right after a scan
+  (e.g. the AP still holds the old station after `reboot -f`) left the station DISCONNECTED with no retry or rescan
+  PC420 T21 proof: 30 reboots (20 `reboot -f`), 0 stalls, every boot associated at 14-19 s uptime (Lu-Fi/openimp#1249).
 - sc5336 (T41) revision poll hardened after review (Lu-Fi/openimp#1195): ingenic-sdk patch 0013 now confirms 0x3040
   only with two equal consecutive valid reads, bounds the poll by real time (`rev_poll_ms`, jiffies, 0..100 ms,
   0 = one vendor read), keeps the confirmed revision per sensor instance (a confirmed 0x00 chip no longer waits or

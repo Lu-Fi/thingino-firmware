@@ -2,6 +2,7 @@ config BR2_PACKAGE_WAKE_NOTIFY
 	bool "Wake notification over MQTT (fast boot)"
 	depends on BR2_PACKAGE_THINGINO_FASTBOOT
 	depends on BR2_PACKAGE_XR871_BRIDGE
+	select BR2_PACKAGE_THINGINO_JCT
 	help
 	  For battery cameras with the fast boot path: right after the first
 	  JPEG, wakenotify waits for the wake reason, brings the WiFi up
@@ -36,7 +37,8 @@ config BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD
 	  after the first JPEG, keeps the connections (the browser waits
 	  for its answer) and hands them to uhttpd once it listens (both
 	  share the ports with SO_REUSEPORT, thingino-uhttpd patch 0010).
-	  The relayed connections reach uhttpd from 127.0.0.1: do not list
-	  127.0.0.1 in webui.auth_bypass_ips.
+	  The relayed connections reach uhttpd from 127.0.0.1. When
+	  webui.auth_bypass_ips covers 127.0.0.1, webhold closes them
+	  instead of relaying, so they cannot skip the login.
 
 endif

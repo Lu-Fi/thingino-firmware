@@ -17,8 +17,10 @@
  * without SO_REUSEPORT: 1.5 s after S60uhttpd started (its first bind then
  * failed; S60uhttpd retries HTTP-only 3 s later), the ports are released.
  *
- * Relayed connections reach uhttpd from 127.0.0.1: do not put 127.0.0.1
- * into webui.auth_bypass_ips while webhold is on.
+ * Relayed connections reach uhttpd from 127.0.0.1. When
+ * webui.auth_bypass_ips (/etc/thingino.json) covers 127.0.0.1, they would
+ * skip the login: webhold then closes them instead (the browser retries and
+ * reaches uhttpd with its own address).
  *
  * usage: webhold [port ...]    (default: 80 443)
  */
@@ -185,6 +187,55 @@ static int other_listener(const int *ports, const int *ls, int np)
 	return found;
 }
 
+/* 1 when an entry of webui.auth_bypass_ips (a.b.c.d or a.b.c.d/n) covers 127.0.0.1 */
+static int loopback_trusted(void)
+{
+	static char b[16384];
+	const char *p, *e;
+	int fd = open("/etc/thingino.json", O_RDONLY);
+	ssize_t n;
+
+	if (fd < 0)
+		return 0;
+	n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	b[n] = 0;
+	p = strstr(b, "\"auth_bypass_ips\"");
+	if (!p || !(p = strchr(p + 17, ':')))
+		return 0;
+	p += strspn(p + 1, " \t\r\n") + 1;
+	if (*p != '"')
+		return 0;
+	e = strchr(++p, '"');
+	if (!e)
+		return 0;
+	while (p < e) {
+		unsigned a[4], bits = 32;
+		int used = 0;
+
+		p += strspn(p, " ,");
+		if (p >= e)
+			break;
+		if (sscanf(p, "%u.%u.%u.%u%n", &a[0], &a[1], &a[2], &a[3], &used) == 4 &&
+		    a[0] < 256 && a[1] < 256 && a[2] < 256 && a[3] < 256) {
+			unsigned long ip = (unsigned long)a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3];
+			unsigned long mask;
+
+			if (p[used] == '/' && sscanf(p + used + 1, "%u", &bits) != 1)
+				bits = 32;
+			if (bits > 32)
+				bits = 32;
+			mask = bits ? 0xffffffffUL << (32 - bits) & 0xffffffffUL : 0;
+			if ((ip & mask) == (0x7f000001UL & mask))
+				return 1;
+		}
+		p += strcspn(p, " ,\"");
+	}
+	return 0;
+}
+
 struct conn {
 	int c, s, port;		/* client, server side, local port */
 	long last;
@@ -294,6 +345,12 @@ int main(int argc, char **argv)
 	}
 	rel = now_ms();
 	logk("released the ports, %d held connection(s)", nc);
+	if (nc && loopback_trusted()) {
+		logk("webui.auth_bypass_ips covers 127.0.0.1: held connections closed, not relayed");
+		for (i = 0; i < nc; i++)
+			close(cs[i].c);
+		return 0;
+	}
 	if (!nc)
 		return 0;
 

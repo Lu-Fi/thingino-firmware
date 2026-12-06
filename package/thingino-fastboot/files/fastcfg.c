@@ -45,23 +45,6 @@ static unsigned char blk[FASTCFG_SIZE];
 static size_t used = FASTCFG_HDR;
 static int n_entries;
 
-static int fast_is_mtd5(void)
-{
-	char line[128];
-	FILE *f = fopen("/proc/mtd", "r");
-	int ok = 0;
-
-	if (!f)
-		return 0;
-	/* mtd5 must be "fast" and hold the snapshot block */
-	while (fgets(line, sizeof(line), f))
-		if (!strncmp(line, "mtd5:", 5) && strstr(line, "\"fast\"") &&
-		    strtoul(line + 5, NULL, 16) >= FASTCFG_OFFS + FASTCFG_SIZE)
-			ok = 1;
-	fclose(f);
-	return ok;
-}
-
 /* "key = value  # comment" -> value, or def */
 static void conf_val(const char *conf, const char *key, char *out, size_t n,
 		     const char *def)
@@ -168,18 +151,18 @@ static size_t strip_conf(const char *in, size_t len, char *out)
 
 /*
  * Files other programs started by fastinit need: one absolute path per line in
- * SNAP_DIR/<package>.list. A missing file is skipped; -1 when it does not fit.
+ * SNAP_DIR/<package>.list. A missing file, or one that does not fit after the
+ * streamer's files, is skipped.
  */
-static int add_lists(void)
+static void add_lists(void)
 {
 	char lp[512], line[256];
 	struct dirent *de;
 	DIR *dir = opendir(SNAP_DIR);
-	int ret = 0;
 
 	if (!dir)
-		return 0;
-	while (!ret && (de = readdir(dir))) {
+		return;
+	while ((de = readdir(dir))) {
 		size_t nl = strlen(de->d_name);
 		FILE *f;
 
@@ -189,7 +172,7 @@ static int add_lists(void)
 		f = fopen(lp, "r");
 		if (!f)
 			continue;
-		while (!ret && fgets(line, sizeof(line), f)) {
+		while (fgets(line, sizeof(line), f)) {
 			size_t len;
 			mode_t mode;
 			char *d;
@@ -208,7 +191,6 @@ static int add_lists(void)
 		fclose(f);
 	}
 	closedir(dir);
-	return ret;
 }
 
 /* end offset of the first k entries of a valid block, 0 when there are fewer */
@@ -256,8 +238,8 @@ static int cmd_save(void)
 	const char *paths[3];
 
 #ifndef FASTCFG_HOST_TEST
-	if (!fast_is_mtd5()) {
-		fprintf(stderr, "fastcfg: mtd5 is not \"fast\"\n");
+	if (!fastcfg_layout_ok()) {
+		fprintf(stderr, "fastcfg: no fast boot layout in /proc/mtd (mtd4 rootfs, mtd5 fast, 64K erase blocks)\n");
 		return 1;
 	}
 #endif
@@ -314,8 +296,7 @@ static int cmd_save(void)
 		free(d);
 	}
 	n_streamer = n_entries;
-	if (add_lists())
-		goto big;
+	add_lists();
 	memcpy(blk, FASTCFG_MAGIC, 4);
 	fastcfg_put32(blk + 4, FASTCFG_VERSION);
 	fastcfg_put32(blk + 8, used - FASTCFG_HDR);

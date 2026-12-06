@@ -1,12 +1,6 @@
 #!/bin/sh
-# wake-notify: refresh what wakenotify needs in the fast boot ramdisk, where
-# the overlay is not mounted yet (fastcfg copies these files into its
-# snapshot, S96fastcfg):
-# - /etc/wakenotify.json: only the MQTT part of /etc/send2.json, so that the
-#   credentials of the other send2 targets stay out of the raw flash;
-# - /etc/wakenotify.lease for a static @IFACE@ (with DHCP the udhcpc hook
-#   writes it).
-# Files are written only when they changed (jffs2).
+# Files wakenotify reads from the fast boot snapshot: the MQTT part of
+# send2.json and, for a static address, the lease. Written only on change.
 
 IFACE=@IFACE@
 

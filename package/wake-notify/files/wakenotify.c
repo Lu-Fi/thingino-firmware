@@ -20,8 +20,8 @@
  *      keeps the MQTT part in /etc/wakenotify.json; QoS 1, plain TCP).
  * A static address (S41wakenotify writes it as the lease, static=1) is
  * never replaced by DHCP. After a cold boot the lease may be stale (the
- * XR871 renews it only while the T30 sleeps): it is taken off again and
- * left to ifup.
+ * XR871 renews it only while the T30 sleeps): it is not put on the
+ * interface, ifup takes over.
  * Timing goes to the kernel log; credentials never do.
  *
  * No busybox, no libraries beyond libc: the initramfs has room for little.
@@ -893,6 +893,23 @@ int main(void)
 	close(s);
 	s = -1;
 	have_lease = !lease_read(&l);
+	if (have_lease && !l.fixed) {
+		/*
+		 * After a power-on (not a wake) nobody renewed the lease: wait
+		 * for the reason (xr871d writes it long before the link is up)
+		 * and leave a cold boot to ifup, so a stale address never gets
+		 * onto the interface.
+		 */
+		while (!why[0] && now_ms() < end) {
+			reason(why, sizeof(why));
+			if (!why[0])
+				usleep(10000);
+		}
+		if (!strcmp(why, "cold")) {
+			logk("cold boot: last lease not used, left to ifup");
+			goto stop;
+		}
+	}
 	if (have_lease) {
 		net_apply(&l);
 		logk("address %s (last lease)", inet_ntoa(*(struct in_addr *)&l.ip));
@@ -910,17 +927,6 @@ int main(void)
 			usleep(10000);
 	}
 	logk("wake reason %s", why[0] ? why : "unknown");
-	if (have_lease && !l.fixed && !strcmp(why, "cold")) {
-		/* power-on, not a wake: nobody renewed the lease, ifup decides */
-		s = socket(AF_INET, SOCK_DGRAM, 0);
-		if (s >= 0) {
-			if_addr(s, SIOCSIFADDR, 0);
-			close(s);
-		}
-		s = -1;
-		logk("cold boot: last lease taken off, left to ifup");
-		goto stop;
-	}
 	if (!notify || !why[0] || !reason_wanted(why))
 		goto stop;
 

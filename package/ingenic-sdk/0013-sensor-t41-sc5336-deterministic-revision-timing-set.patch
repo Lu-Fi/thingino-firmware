@@ -1,0 +1,128 @@
+sensor: t41 sc5336: deterministic chip-revision timing set at stream on
+
+sensor_s_stream reads the chip revision (0x3040) right after the init table,
+which ends with stream on (0x0100), with no delay and no return check, and
+writes a revision-dependent timing set (0x3258/0x3249/0x3934/0x3935/0x3937)
+without checking. For about a millisecond after stream on the sensor does not
+answer reliably: 0x3040 reads 0x00 instead of the revision (0x03) and the first
+write of the set can be lost. 0x3258 then ends up 0x0c or 0x08, which moves the
+first output row by 4 sensor rows between streamer restarts. The vendor driver
+(T41 SDK 1.2.5 sensors-t41/sc5336/sc5336.c) has the same sequence.
+
+Poll 0x3040 on every start until a valid non-zero revision shows up (up to
+rev_poll_ms polls of ~1 ms, default 20), keep it for the module's lifetime as
+the fallback, and write the set with read-back. A chip that really reports
+0x00 still gets the 0x00 set.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+
+--- a/common/sensor/t41/sc5336.c	2026-12-06 10:36:06.356936817 +0100
++++ b/common/sensor/t41/sc5336.c	2026-12-06 10:47:17.844450949 +0100
+@@ -689,6 +689,76 @@
+ 	return 0;
+ }
+ 
++/*
++ * The chip revision (0x3040) selects one of two timing sets in sensor_s_stream
++ * (0x3258/0x3249/0x3934/0x3935/0x3937). The vendor driver reads it right after
++ * the init table, which ends with stream on (0x0100), with no delay and no
++ * return check, and writes the set without checking either. For about a
++ * millisecond after stream on the sensor does not answer reliably: 0x3040
++ * reads 0x00 and the first write of the set (0x3258) can be lost. Depending
++ * on that race 0x3258 ends up 0x0c or 0x08, which moves the first output row
++ * by 4 sensor rows between streamer restarts (Lu-Fi/openimp#1195).
++ *
++ * On every start: poll 0x3040 until a valid non-zero revision shows up (up to
++ * rev_poll_ms polls of ~1 ms), so the sensor is ready before the set is
++ * written; keep the revision for the module's lifetime as the fallback when
++ * the poll window passes; write the set with read-back. A chip that really
++ * reports 0x00 still gets the 0x00 set.
++ */
++static int rev_poll_ms = 20;
++module_param(rev_poll_ms, int, S_IRUGO);
++MODULE_PARM_DESC(rev_poll_ms, "Max polls (~1 ms each) for a valid chip revision (0x3040) at stream on");
++
++static int sensor_revision = -1;
++
++static unsigned char sensor_get_revision(struct tx_isp_subdev *sd) {
++	unsigned char val = 0;
++	int polls = 0;
++	int ret;
++
++	for (;;) {
++		val = 0;
++		ret = sensor_read(sd, 0x3040, &val);
++		if (ret == 0 && val != 0x00)
++			break;
++		if (polls >= rev_poll_ms)
++			break;
++		usleep_range(1000, 1500);
++		polls++;
++	}
++
++	if (ret == 0 && (val != 0x00 || sensor_revision < 0)) {
++		if (sensor_revision != val)
++			printk(KERN_INFO "%s: chip revision 0x%02x (after %d polls)\n",
++				SENSOR_NAME, val, polls);
++		sensor_revision = val;
++	} else if (sensor_revision < 0) {
++		/* No valid read yet: take the vendor 0x00 path, retry next start. */
++		printk(KERN_ERR "%s: chip revision read failed (%d), using the 0x00 set\n",
++			SENSOR_NAME, ret);
++		return 0x00;
++	} else {
++		printk(KERN_WARNING "%s: chip revision read %d/0x%02x after %d polls, keeping 0x%02x\n",
++			SENSOR_NAME, ret, val, polls, sensor_revision);
++	}
++
++	return sensor_revision;
++}
++
++static void sensor_write_checked(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value) {
++	unsigned char rb = 0;
++	int tries;
++
++	for (tries = 0; tries < 3; tries++) {
++		if (sensor_write(sd, reg, value) == 0 &&
++		    sensor_read(sd, reg, &rb) == 0 && rb == value)
++			return;
++		usleep_range(1000, 1500);
++	}
++	printk(KERN_ERR "%s: reg 0x%04x = 0x%02x not taken (reads 0x%02x)\n",
++		SENSOR_NAME, reg, value, rb);
++}
++
+ static int sensor_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init) {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+ 	unsigned char val = 0;
+@@ -701,19 +771,19 @@
+ 			sensor->video.state = TX_ISP_MODULE_RUNNING;
+ 		}
+ 
+-		sensor_read(sd, 0x3040, &val);
++		val = sensor_get_revision(sd);
+ 		if (0x00 == val) {
+-			sensor_write(sd, 0x3258, 0x0c);
+-			sensor_write(sd, 0x3249, 0x0b);
+-			sensor_write(sd, 0x3934, 0x0a);
+-			sensor_write(sd, 0x3935, 0x00);
+-			sensor_write(sd, 0x3937, 0x75);
++			sensor_write_checked(sd, 0x3258, 0x0c);
++			sensor_write_checked(sd, 0x3249, 0x0b);
++			sensor_write_checked(sd, 0x3934, 0x0a);
++			sensor_write_checked(sd, 0x3935, 0x00);
++			sensor_write_checked(sd, 0x3937, 0x75);
+ 		} else if (0x03 == val) {
+-			sensor_write(sd, 0x3258, 0x08);
+-			sensor_write(sd, 0x3249, 0x07);
+-			sensor_write(sd, 0x3934, 0x05);
+-			sensor_write(sd, 0x3935, 0x07);
+-			sensor_write(sd, 0x3937, 0x74);
++			sensor_write_checked(sd, 0x3258, 0x08);
++			sensor_write_checked(sd, 0x3249, 0x07);
++			sensor_write_checked(sd, 0x3934, 0x05);
++			sensor_write_checked(sd, 0x3935, 0x07);
++			sensor_write_checked(sd, 0x3937, 0x74);
+ 		}
+ 
+ 		if (sensor->video.state == TX_ISP_MODULE_RUNNING) {

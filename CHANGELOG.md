@@ -4,6 +4,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- sc5336 (T41) sensor: deterministic chip-revision timing set at stream on (Lu-Fi/openimp#1195, beyond vendor,
+  user-approved 2026-12-06): ingenic-sdk patch 0013. The vendor `sensor_s_stream` reads 0x3040 right after the init
+  table (ends with stream on) without delay or return check; 0x3040 reads 0x00 or 0x03 by chance and the first
+  write of the set can be lost, so 0x3258 (0x0c/0x08) and the first output row (4 sensor rows) changed between
+  streamer restarts. Now 0x3040 is polled each start until valid (`rev_poll_ms`, default 20 x ~1 ms), cached as
+  fallback, and the set is written with read-back. Proof on the T41NQ sc5336 cam: 10/10 starts (5 with module
+  reload, 5 streamer restarts) 0x3258=0x08 0x3249=0x07 0x3934-7=0x05/0x07/0x74, picture offset +2.64..+2.73 px
+  vs a fixed reference (installed module: 0x0c/0x08 mixed, 0 or +2.7 px).
 - openimp pinned to Lu-Fi next 74241c68f (make check green; t31/t40 encoder EP3 HWRC rebuild #604) and open-tx-isp to
   next 6bdd227ac (OIMP Plus review 2: ae_speed set 1 rise boost cap / hunting guard / reload race fixes, #1166 no
   __udivdi3 in the T31 module, dn_vis snapshot, default-off review items). T31 box proof of set 1 vs the vendor

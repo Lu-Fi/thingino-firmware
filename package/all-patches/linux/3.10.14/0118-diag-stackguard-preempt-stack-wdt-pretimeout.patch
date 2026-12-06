@@ -1,0 +1,554 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-stackguard: panic with a stack dump on preempt_count/stack corruption, watchdog pre-timeout (Lu-Fi/openimp#1083)
+
+Diagnostics only (CONFIG_JZ_DIAG_STACKGUARD, BR2_THINGINO_DIAG_STACKGUARD),
+kernel 3.10, never for release images.
+
+The 2026-12-06 T21 reset began with "huh, entered softirq 3 NET_RX ...
+preempt_count 00000101, exited with fffffffe": the thread_info of the
+running task was overwritten (kernel stack overflow or a stray store).
+The kernel repaired the count and ran on into a 60 s RCU stall and a
+watchdog bite, which leaves no record. With this option:
+
+- __do_softirq() checks every handler at entry (exactly one softirq level,
+  no hardirq/NMI level, preempt depth <= 0x40, STACK_END_MAGIC intact) and
+  at exit (preempt_count unchanged, canary intact); do_IRQ() (patch 0109
+  check) does the same after every hard IRQ handler. On a mismatch
+  diag_stackguard_report() snapshots and prints the raw thread_info, the
+  canary, stack_not_used(), the lowest 64 stack words, the words at sp and
+  the current task (validated before use; init_task if the task pointer is
+  garbage), restores the expected preempt_count and the caller panic()s
+  from its own call site, so the panic-caller sled (0117) and rstdiag keep
+  which path fired.
+- init_IRQ() gives the boot/idle task the STACK_END_MAGIC canary (3.10
+  sets it only in dup_task_struct()).
+- /proc/diag_stackmin: min_ever / now_min / kthread_min free stack (bytes,
+  from the zero-filled stacks of DEBUG_STACK_USAGE) plus the minimum free
+  stack at hard-IRQ entry, then one line per thread (pid comm free k|u).
+- jz_wdt pre-timeout: an hrtimer (3 s) watches the userspace feeder; for
+  a watchdog timeout >= 60 s (busybox watchdog -T 60) that has not been
+  fed for timeout - 18 s it prints show_state() and a summary and panics,
+  before the hardware bite. Shorter timeouts (sysupgrade 30 s / 10 s) are
+  not watched; /sys/module/jz_wdt/parameters/diag_pretimeout=0 disables
+  it, diag_pretimeout_margin (default 18) moves the threshold (a test sets
+  55: panic after the next 5 s feed gap, one reset, no loop). No kernel
+  feeder.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff --git a/arch/mips/kernel/irq.c b/arch/mips/kernel/irq.c
+index af31ae82..48ebd736 100644
+--- a/arch/mips/kernel/irq.c
++++ b/arch/mips/kernel/irq.c
+@@ -14,6 +14,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/magic.h>
++#include <linux/diag_stackguard.h>
+ #include <linux/proc_fs.h>
+ #include <linux/mm.h>
+ #include <linux/random.h>
+@@ -105,6 +106,12 @@ void __init init_IRQ(void)
+ 
+ 	arch_init_irq();
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	/* 3.10 sets the canary only in dup_task_struct(): give the boot/idle
++	 * task one too, before IRQs are enabled (the do_IRQ check panics) */
++	*end_of_stack(&init_task) = STACK_END_MAGIC;
++#endif
++
+ #ifdef CONFIG_KGDB
+ 	if (!kgdb_early_setup)
+ 		kgdb_early_setup = 1;
+@@ -150,6 +157,22 @@ static void check_irq_balance(unsigned int irq, int before)
+ 	int after = preempt_count();
+ 	unsigned long *end = end_of_stack(current);
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	if (unlikely(after != before)) {
++		struct irq_desc *desc = irq_to_desc(irq);
++
++		diag_stackguard_report("hardirq", irq,
++				       desc && desc->action ? desc->action->name : "?",
++				       before, after);
++		preempt_count() = before;
++		panic("diag_stackguard: irq %u changed preempt_count %#x -> %#x",
++		      irq, before, after);
++	}
++	if (unlikely(!diag_stackguard_canary_ok())) {
++		diag_stackguard_report("hardirq-canary", irq, "?", before, after);
++		panic("diag_stackguard: irq %u: stack end canary overwritten", irq);
++	}
++#endif
+ 	if (unlikely(after != before)) {
+ 		struct irq_desc *desc = irq_to_desc(irq);
+ 		printk(KERN_ERR "do_IRQ: irq %u (%s) changed preempt_count %#x -> %#x\n",
+@@ -175,6 +198,9 @@ void __irq_entry do_IRQ(unsigned int irq)
+ 
+ 	irq_enter();
+ 	check_stack_overflow();
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	diag_stackguard_irq_sample(irq);
++#endif
+ 	if (!smtc_handle_on_other_cpu(irq))
+ 		generic_handle_irq(irq);
+ 	check_irq_balance(irq, pc + HARDIRQ_OFFSET);
+diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+index dc10afb0..cb176856 100644
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -159,6 +159,23 @@ config JZ_DIAG_EPC_SLED
+ 	  (the existing "CPU0 RESET ERROR PC" value). For SoCs without a
+ 	  reset-surviving register (T23). Diagnostics builds only.
+ 
++config JZ_DIAG_STACKGUARD
++	depends on MACH_XBURST && DEBUG_STACKOVERFLOW && DEBUG_STACK_USAGE && PREEMPT_COUNT
++	bool "panic with a stack/thread_info dump on preempt_count or stack-end corruption (diagnostics)"
++	default n
++	help
++	  Debug kernel for Lu-Fi/openimp#1083 (kernel 3.10). Instead of
++	  repairing a changed preempt_count ("huh, entered softirq ...",
++	  do_IRQ balance check) or an overwritten STACK_END_MAGIC, print the
++	  raw thread_info, the end-of-stack canary, stack_not_used(), the
++	  lowest 64 stack words and the current task, then panic() so the
++	  reset-surviving records keep it. Also checks the preempt_count at
++	  softirq entry, provides /proc/diag_stackmin (minimum free kernel
++	  stack per thread and at IRQ entry) and a jz_wdt pre-timeout: when
++	  the userspace feeder of a >= 60 s watchdog has been silent for
++	  timeout - 18 s, panic with a show_state() task dump.
++	  Diagnostics builds only, never release images.
++
+ config TRAPS_USE_TCSM_CHECK
+ 	depends on TRAPS_USE_TCSM
+ 	bool "check tcsm when power resume"
+diff --git a/arch/mips/xburst/common/Makefile b/arch/mips/xburst/common/Makefile
+index 4f75eb4c..b1422d83 100644
+--- a/arch/mips/xburst/common/Makefile
++++ b/arch/mips/xburst/common/Makefile
+@@ -10,3 +10,4 @@ obj-y += mxu.o
+ obj-y += proc.o
+ obj-y += jz_notifier.o
+ obj-$(CONFIG_JZ_DIAG_LASTPANIC) += diag_lastpanic.o
++obj-$(CONFIG_JZ_DIAG_STACKGUARD) += diag_stackguard.o
+diff --git a/arch/mips/xburst/common/diag_stackguard.c b/arch/mips/xburst/common/diag_stackguard.c
+new file mode 100644
+index 00000000..426c349c
+--- /dev/null
++++ b/arch/mips/xburst/common/diag_stackguard.c
+@@ -0,0 +1,211 @@
++/*
++ * diag_stackguard.c - stack / thread_info corruption diagnostics
++ * (CONFIG_JZ_DIAG_STACKGUARD, Lu-Fi/openimp#1083, kernel 3.10, debug
++ * kernels only, never release images).
++ *
++ * The 2026-12-06 T21 reset started with "huh, entered softirq 3 NET_RX
++ * ... preempt_count 00000101, exited with fffffffe": thread_info of the
++ * running task was overwritten (stack overflow or a stray store). The
++ * check sites (softirq entry/exit, after every hard IRQ handler) call
++ * diag_stackguard_report() and then panic() from their own call site so
++ * the reset sled / rstdiag record names the path.
++ *
++ * /proc/diag_stackmin: minimum free kernel stack seen (all threads, at
++ * every read; and the stack pointer at hard-IRQ entry), then one line per
++ * thread: pid comm free_bytes k|u (k = kernel thread).
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/sched.h>
++#include <linux/magic.h>
++#include <linux/mm.h>
++#include <linux/uaccess.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/rcupdate.h>
++#include <linux/string.h>
++#include <linux/diag_stackguard.h>
++#include <asm/thread_info.h>
++
++#define SG "diag_stackguard: "
++
++/* free bytes between the canary and the deepest non-zero word (stacks
++ * are zeroed at fork with CONFIG_DEBUG_STACK_USAGE); bounded */
++static unsigned long sg_not_used(struct thread_info *ti)
++{
++	unsigned long *n = (unsigned long *)(ti + 1);
++	unsigned long *top = (unsigned long *)((unsigned long)ti + THREAD_SIZE);
++
++	n++;			/* skip the canary */
++	while (n < top && !*n)
++		n++;
++	return (unsigned long)n - (unsigned long)((unsigned long *)(ti + 1) + 1);
++}
++
++static void sg_words(const char *what, unsigned long *p, int n)
++{
++	int i;
++
++	printk(KERN_EMERG SG "%s %p:\n", what, p);
++	for (i = 0; i < n; i += 8)
++		printk(KERN_EMERG SG " %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
++		       p[i], p[i + 1], p[i + 2], p[i + 3],
++		       p[i + 4], p[i + 5], p[i + 6], p[i + 7]);
++}
++
++bool diag_stackguard_canary_ok(void)
++{
++	return *(unsigned long *)(current_thread_info() + 1) == STACK_END_MAGIC;
++}
++
++static unsigned long sg_ti_snap[8], sg_low_snap[64];
++
++void diag_stackguard_report(const char *where, unsigned int nr,
++			    const char *name, int before, int after)
++{
++	struct thread_info *ti = current_thread_info();
++	unsigned long *end = (unsigned long *)(ti + 1);
++	unsigned long top = (unsigned long)ti + THREAD_SIZE;
++	struct task_struct *tsk = ti->task;
++	void *tstack = NULL;
++	char comm[TASK_COMM_LEN];
++	pid_t pid = -1;
++	unsigned long sp;
++	int nsp;
++	bool tsk_ok;
++
++	__asm__ __volatile__("move %0, $sp" : "=r" (sp));
++
++	/* snapshot before the first printk, then make preempt_count sane
++	 * again (before = expected value) so printk/panic do not trip the
++	 * DEBUG_PREEMPT underflow checks */
++	memcpy(sg_ti_snap, ti, sizeof(sg_ti_snap));
++	memcpy(sg_low_snap, end, sizeof(sg_low_snap));
++	if (before != after)
++		ti->preempt_count = before;
++
++	printk(KERN_EMERG SG "%s %u (%s) preempt_count %#x -> %#x sp=%08lx ti=%p\n",
++	       where, nr, name ? name : "?", before, after, sp, ti);
++	sg_words("thread_info", sg_ti_snap, 8);
++	printk(KERN_EMERG SG "ti task=%p flags=%#lx cpu=%u preempt_count=%#x addr_limit=%#lx regs=%p (sizeof %u)\n",
++	       tsk, sg_ti_snap[2], (unsigned int)sg_ti_snap[4], (int)sg_ti_snap[5],
++	       ti->addr_limit.seg, ti->regs, (unsigned int)sizeof(*ti));
++	printk(KERN_EMERG SG "canary %08lx (%s) stack_not_used=%lu sp_free=%ld\n",
++	       sg_low_snap[0], sg_low_snap[0] == STACK_END_MAGIC ? "ok" : "OVERWRITTEN",
++	       sg_not_used(ti), (long)(sp - (unsigned long)end));
++	sg_words("lowest 64 stack words", sg_low_snap, 64);
++	nsp = (top - (sp & ~3UL)) / sizeof(long);
++	if (nsp > 32)
++		nsp = 32;
++	if (nsp >= 8 && sp > (unsigned long)end && sp < top)
++		sg_words("words at sp", (unsigned long *)(sp & ~3UL), nsp & ~7);
++
++	tsk_ok = virt_addr_valid(tsk) &&
++		 !probe_kernel_read(&tstack, &tsk->stack, sizeof(tstack)) &&
++		 tstack == (void *)ti &&
++		 !probe_kernel_read(comm, tsk->comm, sizeof(comm)) &&
++		 !probe_kernel_read(&pid, &tsk->pid, sizeof(pid));
++	if (tsk_ok) {
++		comm[sizeof(comm) - 1] = 0;
++		printk(KERN_EMERG SG "current %s/%d task=%p\n", comm, pid, tsk);
++		dump_stack();
++	} else {
++		printk(KERN_EMERG SG "current task pointer %p INVALID (task->stack %p), "
++		       "using init_task for the panic path\n", tsk, tstack);
++		ti->task = &init_task;
++	}
++}
++
++/* ---- minimum free stack ---- */
++static unsigned long sg_irq_min = THREAD_SIZE;
++static unsigned int sg_irq_min_irq;
++static pid_t sg_irq_min_pid;
++static char sg_irq_min_comm[TASK_COMM_LEN];
++
++void diag_stackguard_irq_sample(unsigned int irq)
++{
++	unsigned long sp, free;
++
++	__asm__ __volatile__("move %0, $sp" : "=r" (sp));
++	free = sp - (unsigned long)(current_thread_info() + 1);
++	if (unlikely(free < sg_irq_min)) {
++		sg_irq_min = free;
++		sg_irq_min_irq = irq;
++		sg_irq_min_pid = current->pid;
++		memcpy(sg_irq_min_comm, current->comm, TASK_COMM_LEN);
++	}
++}
++
++static DEFINE_SPINLOCK(sg_min_lock);
++static unsigned long sg_min_ever = THREAD_SIZE;
++static pid_t sg_min_ever_pid;
++static char sg_min_ever_comm[TASK_COMM_LEN];
++
++static int stackmin_show(struct seq_file *m, void *v)
++{
++	struct task_struct *g, *p;
++	unsigned long free, now_min = THREAD_SIZE, k_min = THREAD_SIZE;
++	pid_t now_pid = 0, k_pid = 0;
++	char now_comm[TASK_COMM_LEN] = "", k_comm[TASK_COMM_LEN] = "";
++	unsigned long flags;
++
++	rcu_read_lock();
++	do_each_thread(g, p) {
++		free = sg_not_used(task_thread_info(p));
++		if (free < now_min) {
++			now_min = free;
++			now_pid = p->pid;
++			memcpy(now_comm, p->comm, TASK_COMM_LEN);
++		}
++		if (!p->mm && free < k_min) {
++			k_min = free;
++			k_pid = p->pid;
++			memcpy(k_comm, p->comm, TASK_COMM_LEN);
++		}
++	} while_each_thread(g, p);
++	rcu_read_unlock();
++
++	spin_lock_irqsave(&sg_min_lock, flags);
++	if (now_min < sg_min_ever) {
++		sg_min_ever = now_min;
++		sg_min_ever_pid = now_pid;
++		memcpy(sg_min_ever_comm, now_comm, TASK_COMM_LEN);
++	}
++	spin_unlock_irqrestore(&sg_min_lock, flags);
++
++	now_comm[TASK_COMM_LEN - 1] = 0;
++	k_comm[TASK_COMM_LEN - 1] = 0;
++	seq_printf(m, "min_ever=%lu %.16s/%d now_min=%lu %s/%d kthread_min=%lu %s/%d irq_entry_min=%lu irq=%u %.16s/%d stack=%lu\n",
++		   sg_min_ever, sg_min_ever_comm, sg_min_ever_pid,
++		   now_min, now_comm, now_pid, k_min, k_comm, k_pid,
++		   sg_irq_min, sg_irq_min_irq, sg_irq_min_comm, sg_irq_min_pid,
++		   (unsigned long)THREAD_SIZE);
++
++	rcu_read_lock();
++	do_each_thread(g, p) {
++		seq_printf(m, "%d %.16s %lu %c\n", p->pid, p->comm,
++			   sg_not_used(task_thread_info(p)), p->mm ? 'u' : 'k');
++	} while_each_thread(g, p);
++	rcu_read_unlock();
++	return 0;
++}
++
++static int stackmin_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, stackmin_show, NULL);
++}
++
++static const struct file_operations stackmin_fops = {
++	.open		= stackmin_open,
++	.read		= seq_read,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static int __init diag_stackguard_init(void)
++{
++	proc_create("diag_stackmin", 0444, NULL, &stackmin_fops);
++	printk(KERN_INFO SG "armed (softirq/hardirq preempt_count + canary panic, /proc/diag_stackmin)\n");
++	return 0;
++}
++late_initcall(diag_stackguard_init);
+diff --git a/drivers/watchdog/jz_wdt.c b/drivers/watchdog/jz_wdt.c
+index 5a262d91..0a16b7c0 100644
+--- a/drivers/watchdog/jz_wdt.c
++++ b/drivers/watchdog/jz_wdt.c
+@@ -68,6 +68,86 @@ MODULE_PARM_DESC(heartbeat,
+ 		__MODULE_STRING(MAX_HEARTBEAT) ", default "
+ 		__MODULE_STRING(DEFAULT_HEARTBEAT));
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++/*
++ * Diagnostics (Lu-Fi/openimp#1083, debug kernels only): watchdog
++ * pre-timeout. The hardware bite leaves no record, so when the userspace
++ * feeder of a >= 60 s watchdog has been silent for timeout - margin
++ * (diag_pretimeout_margin, default 18 s), dump
++ * all tasks (show_state) and panic() while the kernel still runs. Shorter
++ * timeouts (sysupgrade takes over with 30 s / 10 s) are not watched, and
++ * /sys/module/jz_wdt/parameters/diag_pretimeout=0 switches it off. There
++ * is no kernel feeder: a starved userspace still ends in a reset.
++ */
++#include <linux/hrtimer.h>
++#include <linux/ktime.h>
++#include <linux/sched.h>
++#include <linux/mm.h>
++
++#define DIAG_WDT_MIN_TIMEOUT	60	/* s: only the boot feeder (-T 60) */
++#define DIAG_WDT_PERIOD		3	/* s between checks */
++
++static bool diag_pretimeout = 1;
++module_param(diag_pretimeout, bool, 0644);
++MODULE_PARM_DESC(diag_pretimeout, "panic with a task dump before a >= 60 s watchdog bites (diagnostics)");
++/* seconds before the hardware bite; a test sets it close to the timeout
++ * (e.g. 55 with -T 60 panics after the next 5 s feed gap, no reset loop) */
++static uint diag_pretimeout_margin = 18;
++module_param(diag_pretimeout_margin, uint, 0644);
++MODULE_PARM_DESC(diag_pretimeout_margin, "pre-timeout panic this many seconds before the bite (default 18)");
++
++static struct hrtimer diag_wdt_timer;
++static ktime_t diag_wdt_last_feed;
++static unsigned int diag_wdt_armed_timeout;	/* s, 0 = stopped */
++
++static void diag_wdt_fed(unsigned int timeout)
++{
++	diag_wdt_last_feed = ktime_get();
++	diag_wdt_armed_timeout = timeout;
++}
++
++static void diag_wdt_pretimeout(s64 silent_ms, unsigned int timeout)
++{
++	struct sysinfo si;
++
++	printk(KERN_EMERG "diag_wdt: watchdog feeder silent for %lld ms (timeout %u s): task dump follows\n",
++	       silent_ms, timeout);
++	show_state();
++	si_meminfo(&si);
++	printk(KERN_EMERG "diag_wdt: feeder silent %lld ms, timeout %u s, current %s/%d, free %lu KiB, "
++	       "uptime %lu s\n", silent_ms, timeout, current->comm, current->pid,
++	       si.freeram << (PAGE_SHIFT - 10), (unsigned long)(jiffies - INITIAL_JIFFIES) / HZ);
++	panic("diag_wdt: watchdog feeder silent for %lld ms (pre-timeout)", silent_ms);
++}
++
++static enum hrtimer_restart diag_wdt_check(struct hrtimer *t)
++{
++	unsigned int to = ACCESS_ONCE(diag_wdt_armed_timeout);
++	unsigned int margin = ACCESS_ONCE(diag_pretimeout_margin);
++	s64 silent_ms;
++
++	if (diag_pretimeout && to >= DIAG_WDT_MIN_TIMEOUT && margin < to) {
++		silent_ms = ktime_to_ms(ktime_sub(ktime_get(), diag_wdt_last_feed));
++		if (silent_ms > (s64)(to - margin) * MSEC_PER_SEC)
++			diag_wdt_pretimeout(silent_ms, to);
++	}
++	hrtimer_forward_now(t, ktime_set(DIAG_WDT_PERIOD, 0));
++	return HRTIMER_RESTART;
++}
++
++static void diag_wdt_init(void)
++{
++	hrtimer_init(&diag_wdt_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	diag_wdt_timer.function = diag_wdt_check;
++	hrtimer_start(&diag_wdt_timer, ktime_set(DIAG_WDT_PERIOD, 0), HRTIMER_MODE_REL);
++	printk(KERN_INFO "diag_wdt: pre-timeout armed (timeouts >= %d s, %u s early)\n",
++	       DIAG_WDT_MIN_TIMEOUT, diag_pretimeout_margin);
++}
++#else
++static inline void diag_wdt_fed(unsigned int timeout) {}
++static inline void diag_wdt_init(void) {}
++#endif
++
+ struct jz_wdt_drvdata {
+ 	struct watchdog_device wdt;
+ 	void __iomem *base;
+@@ -79,6 +159,7 @@ static int jz_wdt_ping(struct watchdog_device *wdt_dev)
+ 	struct jz_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
+ 
+ 	writew(0x0, drvdata->base + JZ_REG_WDT_TIMER_COUNTER);
++	diag_wdt_fed(wdt_dev->timeout);
+ 	return 0;
+ }
+ 
+@@ -117,6 +198,7 @@ static int jz_wdt_set_timeout(struct watchdog_device *wdt_dev,
+ 	writeb(0x1, drvdata->base + JZ_REG_WDT_COUNTER_ENABLE);
+ 
+ 	wdt_dev->timeout = new_timeout;
++	diag_wdt_fed(new_timeout);
+ 	return 0;
+ }
+ 
+@@ -151,6 +233,7 @@ static int jz_wdt_stop(struct watchdog_device *wdt_dev)
+ 
+ // Update the state to indicate the watchdog is now inactive
+ 	WATCHDOG_STATE = 0;
++	diag_wdt_fed(0);
+ 	return 0;
+ }
+ 
+@@ -409,6 +492,7 @@ static int jz_wdt_probe(struct platform_device *pdev)
+ 	proc_create_data("reset", S_IRUGO | S_IWUGO, proc, &watchdog_cmd_fops, NULL);
+ 
+ 	printk(KERN_INFO "jz-wdt: watchdog initialized\n");
++	diag_wdt_init();
+ 
+ 	return 0;
+ 
+diff --git a/include/linux/diag_stackguard.h b/include/linux/diag_stackguard.h
+new file mode 100644
+index 00000000..549cf2f6
+--- /dev/null
++++ b/include/linux/diag_stackguard.h
+@@ -0,0 +1,21 @@
++/*
++ * Diagnostics for Lu-Fi/openimp#1083 (CONFIG_JZ_DIAG_STACKGUARD):
++ * panic with a thread_info/stack dump on preempt_count or stack-end
++ * corruption. Debug kernels only.
++ */
++#ifndef _LINUX_DIAG_STACKGUARD_H
++#define _LINUX_DIAG_STACKGUARD_H
++
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++/* Print thread_info, canary, stack_not_used, lowest 64 stack words and
++ * the current task. Callers panic() afterwards (own call site each, so
++ * the reset sled names the path). */
++void diag_stackguard_report(const char *where, unsigned int nr,
++			    const char *name, int before, int after);
++/* true when the end-of-stack canary of the running stack is intact */
++bool diag_stackguard_canary_ok(void);
++/* record the free stack at hard-IRQ entry (minimum for /proc/diag_stackmin) */
++void diag_stackguard_irq_sample(unsigned int irq);
++#endif
++
++#endif
+diff --git a/kernel/softirq.c b/kernel/softirq.c
+index 3d6833f1..605be10a 100644
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -25,6 +25,7 @@
+ #include <linux/smp.h>
+ #include <linux/smpboot.h>
+ #include <linux/tick.h>
++#include <linux/diag_stackguard.h>
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/irq.h>
+@@ -247,11 +248,41 @@ restart:
+ 			unsigned int vec_nr = h - softirq_vec;
+ 			int prev_count = preempt_count();
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++			/* entry: exactly one softirq level, no hardirq/NMI
++			 * level, a sane preempt depth, canary intact */
++			if (unlikely((prev_count & (HARDIRQ_MASK | SOFTIRQ_MASK | NMI_MASK)) != SOFTIRQ_OFFSET ||
++				     (prev_count & PREEMPT_MASK) > 0x40 ||
++				     !diag_stackguard_canary_ok())) {
++				diag_stackguard_report("softirq-entry", vec_nr,
++						       softirq_to_name[vec_nr],
++						       prev_count, prev_count);
++				panic("diag_stackguard: softirq %u %s entered with preempt_count %#x",
++				      vec_nr, softirq_to_name[vec_nr], prev_count);
++			}
++#endif
+ 			kstat_incr_softirqs_this_cpu(vec_nr);
+ 
+ 			trace_softirq_entry(vec_nr);
+ 			h->action(h);
+ 			trace_softirq_exit(vec_nr);
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++			if (unlikely(prev_count != preempt_count() ||
++				     !diag_stackguard_canary_ok())) {
++				int bad = preempt_count();
++
++				printk(KERN_EMERG "huh, entered softirq %u %s %p "
++				       "with preempt_count %08x, exited with %08x?\n",
++				       vec_nr, softirq_to_name[vec_nr], h->action,
++				       prev_count, bad);
++				diag_stackguard_report("softirq-exit", vec_nr,
++						       softirq_to_name[vec_nr],
++						       prev_count, bad);
++				preempt_count() = prev_count;
++				panic("diag_stackguard: softirq %u %s preempt_count %#x -> %#x",
++				      vec_nr, softirq_to_name[vec_nr], prev_count, bad);
++			}
++#endif
+ 			if (unlikely(prev_count != preempt_count())) {
+ 				printk(KERN_ERR "huh, entered softirq %u %s %p"
+ 				       "with preempt_count %08x,"

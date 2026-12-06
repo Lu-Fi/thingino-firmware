@@ -4,6 +4,16 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Stack guard diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0118
+  + `BR2_THINGINO_DIAG_STACKGUARD` (needs `BR2_THINGINO_DIAG_KDEBUG`, kernel 3.10). A bad preempt_count at
+  softirq entry/exit ("huh, entered softirq ..."), after a hard IRQ handler, or an overwritten STACK_END_MAGIC
+  now prints the raw thread_info, canary, stack_not_used, the lowest 64 stack words and the current task and
+  panics (own call site per path, kept by the 0117 sled and rstdiag) instead of repairing the count.
+  `/proc/diag_stackmin` shows the minimum free kernel stack (all threads, kernel threads, at hard-IRQ entry);
+  `S41diag-sampler` logs its first line. jz_wdt pre-timeout: a >= 60 s watchdog whose userspace feeder is
+  silent for timeout - 18 s dumps `show_state()` and panics before the hardware bite (sysupgrade's 30/10 s
+  watchdog is not watched; `/sys/module/jz_wdt/parameters/diag_pretimeout` and `diag_pretimeout_margin`). RCU stall timeout 21 s.
+- `S41diag-sampler`: `slab_top` only when /proc/slabinfo exists, else `n/a` (Lu-Fi/openimp#1246).
 - Panic caller in the T21/T20 reset-PC sled (Lu-Fi/openimp#1083): kernel patch 0117. `panic()` hands its
   return address to the diag code; for a direct panic (no oops / hung task / lockup record before it) with a
   call site in kernel text the T21/T20 sled uses the free Q bit 17: `(call site - _text) >> 5`, 16-byte steps,

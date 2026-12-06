@@ -608,6 +608,20 @@ config BR2_THINGINO_DIAG_KDEBUG
 	  slub_debug at boot). Costs CPU on every preempt/IRQ and kernel
 	  size. Test images only.
 
+config BR2_THINGINO_DIAG_STACKGUARD
+	bool "Panic with a stack dump on stack/preempt corruption + WDT pre-timeout"
+	depends on BR2_THINGINO_DIAG_KDEBUG
+	help
+	  Kernel option JZ_DIAG_STACKGUARD (kernel patch 0118,
+	  Lu-Fi/openimp#1083): a changed preempt_count at softirq
+	  entry/exit or after a hard IRQ handler, or an overwritten
+	  STACK_END_MAGIC, prints thread_info, the lowest 64 stack words
+	  and the current task, then panics (reset records keep it).
+	  /proc/diag_stackmin shows the minimum free kernel stack. A >= 60 s
+	  watchdog whose userspace feeder is silent for timeout - 18 s
+	  panics with a show_state() dump before the hardware bite. RCU
+	  stall timeout 21 s. Never for release images.
+
 config BR2_THINGINO_LOWMEM
 	bool "32 MB low-memory tuning"
 	depends on KERNEL_VERSION_3

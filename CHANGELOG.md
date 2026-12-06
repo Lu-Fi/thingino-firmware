@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- sc5336 (T41) revision poll hardened after review (Lu-Fi/openimp#1195): ingenic-sdk patch 0013 now confirms 0x3040
+  only with two equal consecutive valid reads, bounds the poll by real time (`rev_poll_ms`, jiffies, 0..100 ms,
+  0 = one vendor read), keeps the confirmed revision per sensor instance (a confirmed 0x00 chip no longer waits or
+  warns on every start), logs the last i2c error, retries a set write once and fails `s_stream` on a persistent
+  i2c error (a read-back mismatch is only logged, as streaming on is what the vendor does). Host test
+  `package/ingenic-sdk/tests/sc5336-t41-revision.sh` (pinned source + patch, 0x00 chip, permanent read-back
+  failure, s_stream on/off branches).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on (Lu-Fi/openimp#1195, beyond vendor,
   user-approved 2026-12-06): ingenic-sdk patch 0013. The vendor `sensor_s_stream` reads 0x3040 right after the init
   table (ends with stream on) without delay or return check; 0x3040 reads 0x00 or 0x03 by chance and the first

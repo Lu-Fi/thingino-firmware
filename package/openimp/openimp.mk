@@ -7,7 +7,7 @@
 OPENIMP_SITE_METHOD = git
 OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # Lu-Fi open-stack fork: aperto follows the newest Lu-Fi state, so this is the
-# HEAD of Lu-Fi/openimp next (2026-12-05), not a release tag.
+# Lu-Fi/openimp next at 2026-12-07 (latest next, not a release tag).
 #
 # Building from a local checkout instead of the pinned commit: put
 #   OPENIMP_OVERRIDE_SRCDIR = /path/to/openimp

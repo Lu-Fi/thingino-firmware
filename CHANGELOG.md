@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Sync with upstream aperto (2026-12-07): ingenic-sdk patches renumbered to upstream's numbers, each applied once:
+  0009 sc5336-t41 revision, 0010 t30-imx307 reset, 0011 oss2 device order (were fork 0013/0011/0012), fork-only
+  0012 t33-build and 0013 t32-3.10-build (were 0009/0010). Fast-boot scripts take upstream's shellcheck notes; the
+  ABUS fast profile keeps `csi_reset_us=1000` (fork open-tx-isp patch 0001).
 - ABUS PPIC90520 fast boot after the upstream review (themactep/thingino-firmware#2378) and U-Boot t30-zrt-v3
   (gtxaspec/u-boot#3, pinned 0d2b9f30e): thingino-fastboot only for T30 + SPI NOR + timps, with a /proc/mtd layout
   check in fastinit/fastcfg; sysupgrade checks the fast ramdisk before flashing, keeps the streamer running for an SD
@@ -15,7 +19,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   (package/all-patches/wpa_supplicant/2.12/0001). With two or more enabled networks a join failure right after a scan
   (e.g. the AP still holds the old station after `reboot -f`) left the station DISCONNECTED with no retry or rescan
   PC420 T21 proof: 30 reboots (20 `reboot -f`), 0 stalls, every boot associated at 14-19 s uptime (Lu-Fi/openimp#1249).
-- sc5336 (T41) revision poll hardened after review (Lu-Fi/openimp#1195): ingenic-sdk patch 0013 now confirms 0x3040
+- sc5336 (T41) revision poll hardened after review (Lu-Fi/openimp#1195): ingenic-sdk patch 0009 now confirms 0x3040
   only with two equal consecutive valid reads, bounds the poll by real time (`rev_poll_ms`, jiffies, 0..100 ms,
   0 = one vendor read), keeps the confirmed revision per sensor instance (a confirmed 0x00 chip no longer waits or
   warns on every start), logs the last i2c error, retries a set write once and fails `s_stream` on a persistent
@@ -23,7 +27,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   `package/ingenic-sdk/tests/sc5336-t41-revision.sh` (pinned source + patch, 0x00 chip, permanent read-back
   failure, s_stream on/off branches).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on (Lu-Fi/openimp#1195, beyond vendor,
-  user-approved 2026-12-06): ingenic-sdk patch 0013. The vendor `sensor_s_stream` reads 0x3040 right after the init
+  user-approved 2026-12-06): ingenic-sdk patch 0009. The vendor `sensor_s_stream` reads 0x3040 right after the init
   table (ends with stream on) without delay or return check; 0x3040 reads 0x00 or 0x03 by chance and the first
   write of the set can be lost, so 0x3258 (0x0c/0x08) and the first output row (4 sensor rows) changed between
   streamer restarts. Now 0x3040 is polled each start until valid (`rev_poll_ms`, default 20 x ~1 ms), cached as

@@ -308,7 +308,7 @@ define INSTALL_AUDIO_SUPPORT
 endef
 
 # T32 on the 3.10.14 vendor tree: the SDK has no T32 sensor or IQ tree (see
-# 0010-t32-3.10-build-no-sdk-modules.patch). The IQ bins (<sensor>-PRJ007-*.bin)
+# 0013-t32-3.10-build-no-sdk-modules.patch). The IQ bins (<sensor>-PRJ007-*.bin)
 # are vendor files and come from the camera's user overlay.
 ifeq ($(SOC_FAMILY)-$(KERNEL_VERSION),t32-3.10.14)
 INGENIC_SDK_NO_SOC_TREE = y

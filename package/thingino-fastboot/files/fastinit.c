@@ -309,7 +309,11 @@ static void set_hostname(void)
 		sethostname(h, strlen(h));
 }
 
-static pid_t spawn(char *const argv[])
+/*
+ * log: 1 sends stdout/stderr to /dev/kmsg (kernel timestamps, the log
+ * buffer bounds the memory), 0 to /dev/null. The debug build logs all.
+ */
+static pid_t spawn(char *const argv[], int log)
 {
 	pid_t pid = fork();
 
@@ -324,15 +328,15 @@ static pid_t spawn(char *const argv[])
 				close(fd);
 		}
 #ifdef FASTINIT_DEBUG
-		/* debug build: the streamer's log lines get kernel timestamps */
-		fd = open("/dev/kmsg", O_WRONLY);
+		log = 1;
+#endif
+		fd = log ? open("/dev/kmsg", O_WRONLY) : -1;
 		if (fd >= 0) {
 			dup2(fd, 1);
 			dup2(fd, 2);
 			if (fd > 2)
 				close(fd);
 		}
-#endif
 		setsid();
 		execv(argv[0], argv);
 		_exit(127);
@@ -380,7 +384,7 @@ static void run_list(const char *list)
 			msg("\n");
 			continue;
 		}
-		run_pids[n_run++] = spawn(argv);
+		run_pids[n_run++] = spawn(argv, 0);
 		msg("fastinit: started ");
 		msg(argv[0]);
 		msg("\n");
@@ -411,7 +415,8 @@ static pid_t __attribute__((unused)) fast_path(void)
 
 	fastcfg_load();
 	set_hostname();
-	pid = spawn(timps);
+	/* the streamer log shows each boot's steps to the first JPEG in dmesg */
+	pid = spawn(timps, 1);
 	mark("timpsd");
 	/* light helpers the picture depends on (xr871d sets the clock for
 	 * the OSD before the first frame) */

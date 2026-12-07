@@ -16,25 +16,39 @@ sample() {
 		' /proc/uptime /proc/loadavg /proc/meminfo /proc/vmstat /proc/interrupts 2>/dev/null)
 		T=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $3}')
 		D=$(grep -l '^State:.D' /proc/[0-9]*/status 2>/dev/null | wc -l)
-		S=$(awk 'NR>2{print $1"="$3*$4/1024}' /proc/slabinfo 2>/dev/null | sort -t= -k2 -n -r | head -3 | tr '\n' ' ')
-		P=$(for p in $(pidof timpsd) ; do awk '{printf "timps_cpu=%s ", $14+$15}' /proc/$p/stat; done 2>/dev/null)
+		S=
+		[ -r /proc/slabinfo ] && S=$(awk 'NR>2{print $1"="$3*$4/1024}' /proc/slabinfo 2>/dev/null | sort -t= -k2 -n -r | head -3 | tr '\n' ' ')
+		[ -n "$S" ] || S="n/a "
+		P=$(for p in $(pidof timpsd); do awk '{printf "timps_cpu=%s ", $14+$15}' /proc/"$p"/stat; done 2>/dev/null)
 		M="$L tmp_kb=$T dstate=$D slab_top=${S}$P"
 		logger -t diagsample "$M"
-		i=$((i+1))
-		if [ $i -ge 6 ]; then i=0; echo "<6>diagsample: $M" > /dev/kmsg 2>/dev/null; fi
+		i=$((i + 1))
+		if [ $i -ge 6 ]; then
+			i=0
+			echo "<6>diagsample: $M" >/dev/kmsg 2>/dev/null
+		fi
 		sleep 10
 	done
 }
 
 case "$1" in
-start)
-	if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then exit 0; fi
-	nice -n -20 "$0" run >/dev/null 2>&1 &
-	echo $! > "$PIDFILE"
-	;;
-run) sample ;;
-stop) [ -f "$PIDFILE" ] && kill "$(cat $PIDFILE)" 2>/dev/null; rm -f "$PIDFILE" ;;
-restart) "$0" stop; "$0" start ;;
-*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+	start)
+		if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then exit 0; fi
+		nice -n -20 "$0" run >/dev/null 2>&1 &
+		echo $! >"$PIDFILE"
+		;;
+	run) sample ;;
+	stop)
+		[ -f "$PIDFILE" ] && kill "$(cat $PIDFILE)" 2>/dev/null
+		rm -f "$PIDFILE"
+		;;
+	restart)
+		"$0" stop
+		"$0" start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
 esac
 exit 0

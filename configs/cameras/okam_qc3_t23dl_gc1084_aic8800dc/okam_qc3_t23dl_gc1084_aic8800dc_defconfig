@@ -10,18 +10,25 @@
 # GPIO 62 is driven low). The OEM ships a D80 set in /addfs/wifi too, but
 # the DC firmware in /addfs/wifi/aic8800DC is the one this chip uses.
 # Open stack (open-tx-isp + OpenIMP + timps) with the OEM IVDC direct mode
-# (OpenIMP #767). rmem is whole MB here: 8M (OEM 7.5M) - 7M would be below
-# the OEM pool, 8M is the split the A12 T23DL runs in QEMU (H.264 main via
-# IVDC + sub + JPEG), Linux keeps 24M (512K less than OEM).
+# (Lu-Fi/openimp#767). rmem is whole MB here: 7M (OEM 7.5M), Linux keeps
+# mem=25M (OEM 24.5M); the IVDC direct-mode pipeline (H.264 main via IVDC +
+# sub + JPEG) fits in 7M (Lu-Fi/openimp#800).
+# Device-checked 2026-11-23: IR-cut 53 (day) / 52 (night) and the reset key
+# PB26 (GPIO 58); the older cameras-exp profile (ircut 58/57, key PA6) is
+# replaced. The sensor is mounted upside down (OEM: mirror 1 / flip 1):
+# open-tx-isp sensor_mount_flip=3 turns it in the driver for every streamer,
+# the sensor does it with shvflip=1 (device-checked 2026-11-24).
 BR2_INGENIC_SOC_MODEL="t23dl"
 BR2_ISP_CLKA_600MHZ=y
 BR2_ISP_CLKA_SCLKA=y
 BR2_ISP_CLK_200MHZ=y
 BR2_ISP_CLK_SCLKA=y
 BR2_ISP_DIRECT_MODE_1=y
-BR2_ISP_MEMOPT_1=y
 # ivdc_mem_line 360 = height/2 (vendor guide; OEM 300 aborts jobs at 30 fps, #807)
-BR2_ISP_PARAMS="ivdc_mem_line=360"
+BR2_ISP_IVDC_MEM_LINE=y
+BR2_ISP_IVDC_MEM_LINE_VALUE=360
+BR2_ISP_MEMOPT_1=y
+BR2_ISP_PARAMS="sensor_mount_flip=3"
 BR2_PACKAGE_THINGINO_ISP_OPEN=y
 BR2_PACKAGE_THINGINO_KOPT_MMC0=y
 BR2_PACKAGE_THINGINO_KOPT_MMC0_PB_4BIT=y
@@ -30,25 +37,25 @@ BR2_PACKAGE_WIFI=y
 BR2_PACKAGE_WIFI_AIC8800=y
 BR2_PACKAGE_WIFI_AIC8800_USB=y
 BR2_PACKAGE_WIFI_AIC8800_USB_8800DC=y
+BR2_PACKAGE_WIFI_AIC8800_USB_MSG_RX_URBS=10
 BR2_SENSOR_1_IQ_FILE="gc1084-okam_qc3.bin"
 BR2_SENSOR_1_NAME="gc1084"
+# BR2_TARGET_ROOTFS_SQUASHFS_BS_256K is not set
+BR2_TARGET_ROOTFS_SQUASHFS_BS_128K=y
 BR2_THINGINO_AUDIO=y
 BR2_THINGINO_AUDIO_GPIO=63
 BR2_THINGINO_BUTTON=y
+BR2_THINGINO_DIAG_LASTPANIC=y
+# Reset diagnostics (#800): reset cause + last panic epc in RTC + reset PC sled (no RAM reserved).
+BR2_THINGINO_DIAG_RESETCAUSE=y
+BR2_THINGINO_DIAG_RESET_SLED=y
+# 32 MB board: RAM savings that remove no function (BR2_THINGINO_LOWMEM):
+# kernel log buffers, JFFS2 deflate workspace, TCP memory cap, OOM exemptions,
+# zram swap + low-memory killer (Lu-Fi/openimp#785, #800), squashfs 128 KiB
+# blocks (read caches + XZ dictionary halve, ~640 KiB) and the OEM value of
+# 10 AIC8800 message RX URBs (Lu-Fi/openimp#802, ~360 KiB).
+BR2_THINGINO_LOWMEM=y
 BR2_THINGINO_RMEM_MB=7
 BR2_THINGINO_SDCARD=y
 FLASH_SIZE_MB=8
 KERNEL_VERSION_3=y
-# Reset diagnostics (#800): reset cause + last panic epc in RTC + reset PC sled (no RAM reserved).
-BR2_THINGINO_DIAG_RESETCAUSE=y
-BR2_THINGINO_DIAG_LASTPANIC=y
-BR2_THINGINO_DIAG_RESET_SLED=y
-# v6 (#785): all v4 features (timps TLS+WebRTC, WireGuard, ONVIF, mDNS) plus
-# RAM savings that remove no function: 32 MB kernel tuning (log buffers, JFFS2
-# deflate workspace, TCP memory cap, OOM exemptions, SD fs modules on demand),
-# squashfs 128 KiB blocks (read caches + XZ dictionary halve, ~640 KiB) and the
-# OEM value of 10 AIC8800 message RX URBs (#802, ~360 KiB).
-BR2_THINGINO_LOWMEM=y
-# BR2_TARGET_ROOTFS_SQUASHFS_BS_256K is not set
-BR2_TARGET_ROOTFS_SQUASHFS_BS_128K=y
-BR2_PACKAGE_WIFI_AIC8800_USB_MSG_RX_URBS=10

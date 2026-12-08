@@ -7,7 +7,7 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Lu-Fi open-stack fork: aperto follows the newest Lu-Fi state, so this is the
-# HEAD of Lu-Fi/open-tx-isp next (2026-12-03, OIMP Plus review 2, T31 soak image), not a release tag.
+# HEAD of Lu-Fi/open-tx-isp next (2026-12-08, T40/T41 driver de-lift), not a release tag.
 #
 # Building from a local checkout instead of the pinned commit: put
 #   OPEN_TX_ISP_OVERRIDE_SRCDIR = /path/to/open-tx-isp

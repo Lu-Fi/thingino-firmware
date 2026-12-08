@@ -16,7 +16,7 @@ OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # run `make rebuild-open-tx-isp`. Buildroot then rsyncs that tree, skips the
 # download/hash check, and the .hash entry below is not used. With a git
 # checkout set OTX_BUILD_ID yourself if the module should print its describe.
-OPEN_TX_ISP_VERSION = 7592c6331cb0569aa4acf87952990157dc868b9f
+OPEN_TX_ISP_VERSION = ea29fe5af271b3c969ad7fa289b26ddb7180eae3
 
 # Upstream identifies the project as GPLv3 but does not currently ship a
 # top-level license file for legal-info to collect.

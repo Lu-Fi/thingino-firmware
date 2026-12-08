@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- timps v1.13.5 and sync with upstream aperto (2026-12-08, themactep/thingino-firmware#2409: BR2_PACKAGE_TIMPS_ENV,
+  ABUS fast-boot profile). The fork keeps its newer Lu-Fi next pins (openimp d83d4adb6, open-tx-isp ea29fe5af) and
+  the T41 kernel patch 0005; base of the fleet images of Lu-Fi/openimp#1286.
+
 - T41 kernel: a hung Helix (JPEG, VPU1) job no longer kills the SoC (linux 4.4.94 soc/t41 patch 0005,
   Lu-Fi/openimp#1278, beyond vendor). A job that reads from the IVDC and never gets its picture left a bus read
   outstanding, and the vendor timeout branch then read Helix registers: watchdog reset. Now the warning is logged

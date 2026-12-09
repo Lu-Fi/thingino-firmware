@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- fw_ota.sh: the SD card staging area is probed with a real write (touch + rm) instead of `test -w`, which busybox
+  reports true for root on a read-only mount; a read-only card now falls back to /tmp staging (Lu-Fi/openimp#1267,
+  themactep/thingino-firmware#2417).
+
 - Eufy T8416 (T40XP): the unused RMII MAC node is disabled in the dts, so its pinctrl group no longer claims
   PB6/PB11/PB13 (ir850/ircut) and the vendor pinctrl-ingenic "gpio functions has redefinition" dump_stack is gone
   (Lu-Fi/openimp#242, #1255).

@@ -84,7 +84,8 @@ remote_uptime_seconds() {
 }
 
 select_remote_fw_path() {
-	if remote_run "mountpoint -q /mnt/mmcblk0p1 && [ -w /mnt/mmcblk0p1 ]" >/dev/null 2>&1; then
+	# test -w is true for root even on a read-only mount: probe with a real write
+	if remote_run "mountpoint -q /mnt/mmcblk0p1 && touch /mnt/mmcblk0p1/.fw_ota_probe && rm -f /mnt/mmcblk0p1/.fw_ota_probe" >/dev/null 2>&1; then
 		REMOTE_FW_FILE="/mnt/mmcblk0p1/fw.bin"
 		echo "Using SD card staging area at /mnt/mmcblk0p1."
 	else

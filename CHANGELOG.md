@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Eufy T8416 (T40XP): the unused RMII MAC node is disabled in the dts, so its pinctrl group no longer claims
+  PB6/PB11/PB13 (ir850/ircut) and the vendor pinctrl-ingenic "gpio functions has redefinition" dump_stack is gone
+  (Lu-Fi/openimp#242, #1255).
+
+- T33 kernel: ipu v13 keeps the clock reference on a failed start (linux 3.10.14 soc/t33 patch 0011, same code and
+  fix as soc/t32 0011; Lu-Fi/openimp#708, #1256).
+
 - timps v1.13.5 and sync with upstream aperto (2026-12-08, themactep/thingino-firmware#2409: BR2_PACKAGE_TIMPS_ENV,
   ABUS fast-boot profile). The fork keeps its newer Lu-Fi next pins (openimp d83d4adb6, open-tx-isp ea29fe5af) and
   the T41 kernel patch 0005; base of the fleet images of Lu-Fi/openimp#1286.

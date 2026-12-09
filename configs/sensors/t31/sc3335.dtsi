@@ -42,6 +42,8 @@
 
 		clocks = <&cgu T31_CLK_CIM>;
 		clock-names = "xclk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&t31_cim_mclk_pins>;
 		assigned-clocks = <&cgu T31_CLK_CIM>;
 		assigned-clock-rates = <24000000>;
 
@@ -55,5 +57,14 @@
 				link-frequencies = /bits/ 64 <255000000>;
 			};
 		};
+	};
+};
+
+/* MCLK leaves the SoC on PA15 (function 1). Claim the pin here so the
+   sensor can be identified before the out-of-tree ISP module loads. */
+&pinctrl {
+	t31_cim_mclk_pins: cim-mclk {
+		function = "cim";
+		groups = "cim-mclk";
 	};
 };

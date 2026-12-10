@@ -6,7 +6,7 @@
 
 TIMPS_SITE_METHOD = git
 TIMPS_SITE = https://github.com/Lu-Fi/timps
-TIMPS_VERSION = v1.13.5
+TIMPS_VERSION = v1.14.0
 TIMPS_LICENSE = MIT
 TIMPS_CAMERA_CONF = $(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/timps.conf
 # Upstream ships no LICENSE file yet; add one and set TIMPS_LICENSE_FILES = LICENSE
@@ -233,6 +233,7 @@ define TIMPS_BUILD_CMDS
 		USE_BC_AAC=$(if $(BR2_PACKAGE_TIMPS_BC_AAC),1,0) \
 		USE_BC_WS=$(if $(BR2_PACKAGE_TIMPS_BC_WS),1,0) \
 		USE_WEBRTC=$(if $(BR2_PACKAGE_TIMPS_WEBRTC),1,0) \
+		USE_WEBTORRENT=$(if $(BR2_PACKAGE_TIMPS_WEBTORRENT),1,0) \
 		HELIXLIB="-lhelix-aac" \
 		HELIX_INC=$(STAGING_DIR)/usr/include \
 		USE_PLAY=$(if $(BR2_PACKAGE_TIMPS_PLAY),1,0) \
@@ -889,7 +890,8 @@ define TIMPS_INSTALL_SEND2
 		$(TARGET_DIR)/usr/share/send2common
 	$(INSTALL) -D -m 0755 $(TIMPS_PKGDIR)/files/telegram-cam-register \
 		$(TARGET_DIR)/usr/sbin/telegram-cam-register
-	for f in send2email send2ftp send2ntfy send2pushover send2storage send2telegram send2webhook; do \
+	for f in send2email send2ftp send2ntfy send2pushover send2storage send2telegram \
+		send2train send2webhook; do \
 		$(INSTALL) -D -m 0755 $(THINGINO_SEND2_FILES_DIR)/$$f $(TARGET_DIR)/usr/sbin/$$f ; \
 	done
 	[ -f $(TARGET_DIR)/etc/send2.json ] || \

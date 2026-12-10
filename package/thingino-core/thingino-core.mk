@@ -30,15 +30,34 @@ define THINGINO_CORE_MERGE_THINGINO_JSON
 			$(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$FRAGMENT" || true; \
 	done
 
-	# Apply user overrides last (non-empty only, to avoid parse errors)
-	# A failing import used to vanish into `|| true`, and so did the reason a
-	# user setting never reached the image. Report it; do not abort the build
-	# over one bad user file, but never stay silent about it either.
-	for USER_CONFIG in $(THINGINO_USER_JSON_FILES); do \
-		[ -s "$$USER_CONFIG" ] || continue; \
-		$(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$USER_CONFIG" \
-			|| printf "thingino-core: WARNING: import of %s FAILED - its settings are not in the image\n" "$$USER_CONFIG" 1>&2; \
-	done
+	# MMC roots have no /rom to layer over, so the user layers stay part of
+	# the single image file. MTD roots get /etc/thingino.user.json instead.
+	if [ "$(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT)" = "y" ]; then \
+		for USER_CONFIG in $(THINGINO_USER_JSON_FILES); do \
+			[ -s "$$USER_CONFIG" ] || continue; \
+			$(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$USER_CONFIG" \
+				|| printf "thingino-core: WARNING: import of %s FAILED - its settings are not in the image\n" "$$USER_CONFIG" 1>&2; \
+		done; \
+	else \
+		USER_DELTA="$(TARGET_DIR)/etc/thingino.user.json"; \
+		rm -f "$$USER_DELTA"; \
+		if [ -n "$(strip $(THINGINO_USER_JSON_FILES))" ]; then \
+			TMP="$(TARGET_DIR)/etc/.thingino.user.$$$$"; \
+			cp "$(THINGINO_CORE_OUTPUT_FILE)" "$$TMP"; \
+			for USER_CONFIG in $(THINGINO_USER_JSON_FILES); do \
+				[ -s "$$USER_CONFIG" ] || continue; \
+				$(HOST_DIR)/bin/jct "$$TMP" import "$$USER_CONFIG" >/dev/null 2>&1 \
+					|| printf "thingino-core: WARNING: import of %s FAILED - its settings are not in the image\n" "$$USER_CONFIG" 1>&2; \
+			done; \
+			if $(HOST_DIR)/bin/jct "$$TMP" export "$(THINGINO_CORE_OUTPUT_FILE)" >"$$USER_DELTA" 2>/dev/null && \
+			   [ -s "$$USER_DELTA" ] && [ "$$(cat "$$USER_DELTA")" != "{}" ]; then \
+				chmod 0644 "$$USER_DELTA"; \
+			else \
+				rm -f "$$USER_DELTA"; \
+			fi; \
+			rm -f "$$TMP"; \
+		fi; \
+	fi
 
 	printf "thingino-core: finalized %s\n" $(THINGINO_CORE_OUTPUT_FILE) 1>&2
 endef

@@ -34,6 +34,11 @@ list_pins() {
 	cat /sys/kernel/debug/gpio
 }
 
+warn_reboot() {
+	printf '\033[1;31m%s\033[0m\n' "WARNING: gpio scan forces pins to GPIO input and can break peripherals;"
+	printf '\033[1;31m%s\033[0m\n' "         REBOOT the camera after using gpio scan."
+}
+
 claim_pin() {
 	export_pin
 	echo "$pin" >/proc/gpio_claim/gpio
@@ -115,8 +120,18 @@ scan_pins() {
 	if [ -f "$config_file" ]; then
 		exclude="$exclude $(awk -F= '/^gpio_/ { gsub("[diouDIOU]","") ; print $2 }' "$config_file" | tr -d '"' | sort -g | uniq | xargs)"
 	fi
+	# Never drive a pin that is already an output (would disable the IR-cut,
+	# LEDs, power enables) or that the kernel owns (export fails with EBUSY).
+	exclude="$exclude $(list_pins | awk '
+		/^[[:space:]]*gpio-[0-9]+/ {
+			n = $1
+			sub(/^gpio-/, "", n)
+			if ($0 ~ /[[:space:]]out[[:space:]]/ || $0 !~ /\(sysfs[[:space:]]*\)/)
+				print n
+		}' | sort -g | uniq | xargs)"
 	[ "$#" -gt 0 ] && exclude="$exclude $*"
 
+	warn_reboot
 	echo "Excluded pins: $exclude"
 	echo -n "Set pins to input:"
 	for i in $(seq 0 $GPIO_MAX); do
@@ -125,15 +140,16 @@ scan_pins() {
 		esac
 		echo -n " $i"
 		pin=$i
-		set_direction "in"
+		set_direction "in" 2>/dev/null
 	done
 	echo
-	list_pins >/tmp/gpio.old
+	list_pins | grep -E '\)[[:space:]]+in[[:space:]]' >/tmp/gpio.old
 
 	echo "Waiting for actions..."
 	while :; do
 		clear
-		list_pins >/tmp/gpio.new
+		warn_reboot
+		list_pins | grep -E '\)[[:space:]]+in[[:space:]]' >/tmp/gpio.new
 		diff /tmp/gpio.old /tmp/gpio.new
 		sleep 1
 	done

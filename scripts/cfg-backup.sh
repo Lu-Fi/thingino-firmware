@@ -30,7 +30,9 @@ die() {
 # Resolve the backup MTD partition by name - partition numbers are not
 # stable across flash layouts (NOR vs NAND). $CFG_BACKUP_MTD overrides.
 if [ -z "$MTD" ]; then
-	MTD="/dev/$(awk -F: '/"backup"$/{print $1}' /proc/mtd)"
+	_name=$(awk -F: '/"backup"$/{print $1}' /proc/mtd)
+	[ -n "$_name" ] || die "no backup MTD partition on this board"
+	MTD="/dev/$_name"
 fi
 [ -e "$MTD" ] || die "backup MTD partition not found ($MTD)"
 
@@ -145,7 +147,80 @@ do_restore() {
 		payload="$tmpd/payload.tar"
 	fi
 
-	tar xf "$payload" -C / || die "tar extract failed"
+	# List the payload first so a legacy full thingino.json can be pulled
+	# out without extracting it over the tmpfs working config.
+	members="$tmpd/members"
+	tar tf "$payload" >"$members" 2>/dev/null || die "tar list failed"
+	legacy_member=$(grep -E '^(\./|/)?etc/thingino\.json$' "$members" | head -n1)
+	user_member=$(grep -E '^(\./|/)?etc/thingino\.user\.json$' "$members" | head -n1)
+
+	# Extract every other member as before. The runtime thingino.json is
+	# never restored over /etc, and both user-delta forms are merged below.
+	set --
+	while IFS= read -r member; do
+		[ -n "$member" ] || continue
+		case "$member" in
+			etc/thingino.json | ./etc/thingino.json | /etc/thingino.json | \
+				etc/thingino.user.json | ./etc/thingino.user.json | /etc/thingino.user.json)
+				continue
+				;;
+		esac
+		set -- "$@" "$member"
+	done <"$members"
+	[ $# -eq 0 ] || tar xf "$payload" -C / "$@" || die "tar extract failed"
+
+	# The image can ship a user delta of its own. Merge the backup delta
+	# over it so a build-time user layer is not shadowed by the device's.
+	merge_user_delta() {
+		local src="$1" base tmp
+		[ -s "$src" ] || return 0
+		command -v jct >/dev/null 2>&1 || return 0
+		base=/etc/thingino.user.json
+		tmp="$tmpd/thingino.user.merge"
+		if [ -s "$base" ]; then
+			cp "$base" "$tmp" || return 1
+		else
+			printf '{}\n' >"$tmp" || return 1
+		fi
+		jct "$tmp" import "$src" >/dev/null 2>&1 || {
+			rm -f "$tmp"
+			return 1
+		}
+		cp "$tmp" "$base" || {
+			rm -f "$tmp"
+			return 1
+		}
+		rm -f "$tmp"
+	}
+
+	# Backups made before the thingino.json split carry the full config.
+	# Turn it into a delta against the image before merging it.
+	if [ -n "$legacy_member" ] && [ -f /rom/etc/thingino.json ] &&
+		command -v jct >/dev/null 2>&1; then
+		tar xOf "$payload" "$legacy_member" >"$tmpd/thingino.legacy.json" ||
+			die "cannot extract legacy thingino.json"
+		jct "$tmpd/thingino.legacy.json" export /rom/etc/thingino.json \
+			>"$tmpd/thingino.user.json" 2>/dev/null ||
+			die "cannot split the legacy thingino.json"
+		merge_user_delta "$tmpd/thingino.user.json" ||
+			die "cannot merge the legacy thingino.json"
+	fi
+
+	if [ -n "$user_member" ]; then
+		tar xOf "$payload" "$user_member" >"$tmpd/thingino.user.backup.json" ||
+			die "cannot extract thingino.user.json"
+		merge_user_delta "$tmpd/thingino.user.backup.json" ||
+			die "cannot merge thingino.user.json"
+	fi
+
+	# The restored delta must win over the working view generated earlier in
+	# this boot.
+	if [ -f /etc/thingino.user.json ]; then
+		touch /etc/thingino.user.json
+	fi
+	if [ -x /usr/sbin/thingino-config ]; then
+		/usr/sbin/thingino-config merge || true
+	fi
 	echo "cfg-backup: $sz bytes restored from $MTD"
 }
 

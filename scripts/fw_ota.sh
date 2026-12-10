@@ -84,8 +84,10 @@ remote_uptime_seconds() {
 }
 
 select_remote_fw_path() {
-	# test -w is true for root even on a read-only mount: probe with a real write
-	if remote_run "mountpoint -q /mnt/mmcblk0p1 && touch /mnt/mmcblk0p1/.fw_ota_probe && rm -f /mnt/mmcblk0p1/.fw_ota_probe" >/dev/null 2>&1; then
+	# Early canary: real write + fsync to the card. A read-only or failing
+	# card fails here and staging falls back to /tmp.
+	local p=/mnt/mmcblk0p1/.fw_ota_probe
+	if [ "${FORCE_TMP_STAGING:-0}" != 1 ] && remote_run "mountpoint -q /mnt/mmcblk0p1 && rm -f /mnt/mmcblk0p1/fw.bin $p && dd if=/dev/zero of=$p bs=512 count=1 conv=fsync 2>/dev/null && rm -f $p" >/dev/null 2>&1; then
 		REMOTE_FW_FILE="/mnt/mmcblk0p1/fw.bin"
 		echo "Using SD card staging area at /mnt/mmcblk0p1."
 	else
@@ -333,6 +335,7 @@ LOCAL_FLASH_OTA="$(dirname "$0")/../package/thingino-sysupgrade/files/flash-ota"
 
 REMOTE_FW_FILE="/tmp/fw.bin"
 REMOTE_FW_DIR="/tmp"
+FORCE_TMP_STAGING=0
 REMOTE_HOST="root@$CAMERA_IP_ADDRESS"
 REMOTE_SCRIPT="/tmp/sup"
 
@@ -398,19 +401,14 @@ echo "Firmware compatibility verified."
 echo "Current MTD layout on device:"
 remote_run "cat /proc/mtd"
 
-free_overlay_space() {
-	echo "Freeing overlay space on device..."
-	remote_run "rm -rf /overlay/var /overlay/usr 2>/dev/null; mount -o remount / 2>/dev/null; echo done" >/dev/null || \
-		echo "Warning: failed to free overlay space (non-fatal)"
-}
-
 upload_sysupgrade() {
 	remote_copy "$LOCAL_SCRIPT" "$REMOTE_HOST:$REMOTE_SCRIPT" || \
 		die "Failed to transfer sysupgrade utility"
-	# The device usually ships the same stage2 in /sbin already. After
-	# free_overlay_space() a write to /sbin can fail on 3.10 overlayfs, so
-	# skip the copy when the remote copy is identical, and only fail if the
-	# device has no stage2 at all.
+	remote_run "touch /sbin/.ota-write-test && rm -f /sbin/.ota-write-test" >/dev/null 2>&1 ||
+		die "/sbin is not writable on the device; reboot the camera and retry."
+	# The device usually ships the same stage2 in /sbin already. A write
+	# to /sbin can fail on an overlayfs, so skip the copy when the remote
+	# copy is identical, and only fail if the device has no stage2 at all.
 	_s2="/sbin/$(basename "$LOCAL_SCRIPT2")"
 	_s2_local=$(md5sum "$LOCAL_SCRIPT2" | cut -d' ' -f1)
 	_s2_remote=$(remote_run "md5sum $_s2 2>/dev/null | cut -d' ' -f1" 2>/dev/null)
@@ -443,8 +441,6 @@ upload_flash_ota() {
 	echo "flash-ota utility installed."
 }
 
-free_overlay_space
-
 if [ "$MODE" = "full" ]; then
 	# Full firmware - use traditional sysupgrade
 	echo "Transferring sysupgrade utility to device..."
@@ -462,8 +458,21 @@ if [ "$MODE" = "full" ]; then
 	fi
 
 	echo "Transferring firmware file to the device..."
-	remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
-		die "The firmware transfer process timed out or failed."
+	if ! remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE"; then
+		[ "$REMOTE_FW_DIR" != "/tmp" ] || die "The firmware transfer process timed out or failed."
+		# SD card may have gone read-only mid-upload: retry once via /tmp.
+		echo "Upload to ${REMOTE_FW_DIR} failed, retrying once via /tmp..."
+		remote_run "rm -f $REMOTE_FW_FILE" >/dev/null 2>&1 || true
+		FORCE_TMP_STAGING=1
+		if [ "$SKIP_SPACE_CHECK" -eq 1 ]; then
+			select_remote_fw_path
+			prepare_upload_memory
+		else
+			check_and_free_space
+		fi
+		remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
+			die "The firmware transfer process timed out or failed."
+	fi
 
 	hash_l=$(sha256sum "$UPLOAD_FW_FILE" | cut -d' ' -f1)
 	hash_r=$(remote_run "sha256sum $REMOTE_FW_FILE | cut -d' ' -f1")

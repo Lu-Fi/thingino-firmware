@@ -1,13 +1,39 @@
 From: Lu-Fi <lutz@fiebach.de>
-Subject: [PATCH] LAB ONLY: helix.ivdc_timeout_steps writable at run time
+Subject: [PATCH] LAB ONLY: helix test knobs for the #1278 device proof
 
-Lab image for Lu-Fi/openimp#1278 tests only, never upstream.
+ivdc_timeout_steps writable; lab_noack / lab_skip_start fault injection.
+Never upstream.
 
 Signed-off-by: Lu-Fi <lutz@fiebach.de>
 ---
 --- a/drivers/video/ingenic_vpu/helix/helix.c
 +++ b/drivers/video/ingenic_vpu/helix/helix.c
-@@ -260,7 +260,7 @@
+@@ -56,6 +56,11 @@
+  */
+ #define HELIX_STOP_ACK_TIMEOUT_US	20000
+ 
++/* LAB ONLY (#1278 device proof): lab_noack = next N stop-ack waits report no ack; lab_skip_start = next N IVDC jobs never start */
++static unsigned int lab_noack, lab_skip_start;
++module_param(lab_noack, uint, 0644);
++module_param(lab_skip_start, uint, 0644);
++
+ static bool helix_stop_ack(void)
+ {
+ 	ktime_t end = ktime_add_us(ktime_get(), HELIX_STOP_ACK_TIMEOUT_US);
+@@ -63,6 +68,12 @@
+ 
+ 	might_sleep();
+ 	cpm_set_bit(CPM_HELIX_STP, CPM_SRBC);
++	if (lab_noack) {
++		lab_noack--;
++		pr_warn("helix lab: stop ack suppressed\n");
++		usleep_range(20000, 21000);
++		return false;
++	}
+ 	for (;;) {
+ 		ack = cpm_inl(CPM_SRBC) & (1 << CPM_HELIX_ACK);
+ 		if (ack || ktime_after(ktime_get(), end))
+@@ -260,7 +271,7 @@
  
  static unsigned int ivdc_timeout_steps = IVDC_TMO_VPU1_STOP | IVDC_TMO_REG84 |
  					 IVDC_TMO_BLOCK_RESET;
@@ -16,3 +42,15 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  MODULE_PARM_DESC(ivdc_timeout_steps, "steps after a timed-out IVDC (VPU1) job, see helix.c");
  
  /*
+@@ -349,6 +360,11 @@
+ 	}
+ 	/* a completion that came after a timeout belongs to no job */
+ 	reinit_completion(&vpu->done);
++	if (lab_skip_start && cnode->frame_type == FRAME_TYPE_IVDC) {
++		lab_skip_start--;
++		dev_warn(vpu->vpu.dev, "lab: IVDC job not started\n");
++		return 0;
++	}
+ 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
+ 
+ #ifdef DUMP_HELIX_REG

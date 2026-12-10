@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp 911327592, open-tx-isp 9ea769f9d; was d83d4adb6 /
+  ea29fe5af). T41 kernel patch 0005 is present, as required for openimp >= 993834c23.
+
 - fw_ota.sh: the SD card staging area is probed with a real write (touch + rm) instead of `test -w`, which busybox
   reports true for root on a read-only mount; a read-only card now falls back to /tmp staging (Lu-Fi/openimp#1267,
   themactep/thingino-firmware#2417).

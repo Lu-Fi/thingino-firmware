@@ -1,0 +1,18 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] LAB ONLY: helix.ivdc_timeout_steps writable at run time
+
+Lab image for Lu-Fi/openimp#1278 tests only, never upstream.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -260,7 +260,7 @@
+ 
+ static unsigned int ivdc_timeout_steps = IVDC_TMO_VPU1_STOP | IVDC_TMO_REG84 |
+ 					 IVDC_TMO_BLOCK_RESET;
+-module_param(ivdc_timeout_steps, uint, 0444);
++module_param(ivdc_timeout_steps, uint, 0644);
+ MODULE_PARM_DESC(ivdc_timeout_steps, "steps after a timed-out IVDC (VPU1) job, see helix.c");
+ 
+ /*

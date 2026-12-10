@@ -27,8 +27,16 @@ OPEN_TX_ISP_DEPENDENCIES = ingenic-sdk linux
 # Build as out-of-tree kernel module
 OPEN_TX_ISP_MODULE_SUBDIRS = driver/$(SOC_FAMILY)
 
+# T32 PRJ007: the gc4653 sensor module comes from the same tree (sensor-src/t32, module sensor_gc4653_t32,
+# vendor-equal timing since Lu-Fi/openimp#1336); K200 = the kernel's ISP header dir. No user overlay blob needed.
+ifeq ($(SOC_FAMILY)-$(KERNEL_VERSION),t32-3.10.14)
+OPEN_TX_ISP_MODULE_SUBDIRS += sensor-src/t32
+OPEN_TX_ISP_K200 = $(LINUX_DIR)/arch/mips/xburst/lib/isp/include
+endif
+
 OPEN_TX_ISP_MODULE_MAKE_OPTS = \
 	KDIR=$(LINUX_DIR) \
+	K200=$(OPEN_TX_ISP_K200) \
 	INSTALL_MOD_PATH=$(TARGET_DIR) \
 	INSTALL_MOD_DIR=ingenic \
 	DIR=.

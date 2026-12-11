@@ -1,0 +1,176 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] helix: no sleeping calls under spinlocks (t41)
+
+On top of soc/t41 0005.
+
+vpu_release() runs under vpu->slock, and soc_vpu.c calls ops->release
+under vlist->slock (file close and VPU release paths).  It called
+clk_disable_unprepare() three times there; clk_unprepare() takes the
+clock framework's prepare mutex, so it may sleep in atomic context
+(Lu-Fi/openimp#1320).
+
+- The three clocks are prepared once at probe and unprepared at remove;
+  vpu_open() / vpu_release() only enable / disable them (clk_enable /
+  clk_disable are atomic-safe).  The gates and the divider have no
+  prepare hardware op, so the clocks still switch at open / release.
+  This is the shape of the vendor T23 helix.c (clocks prepared at
+  probe, clk_enable / clk_disable at open / release).
+- The IVDC register window is mapped once at probe (as the vendor T23
+  helix.c does) instead of ioremap / iounmap per IVDC job in vpu_start(),
+  which runs under vlist->slock, and in the timeout recovery.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -25,6 +25,7 @@
+ 	char                name[16];
+ 	int                 irq;
+ 	void __iomem        *iomem;
++	void __iomem        *ivdc;		/* IVDC registers, mapped once at probe */
+ 	struct clk          *clk;
+ 	struct clk          *clk_gate;
+ 	struct clk          *ahb1_gate;
+@@ -131,17 +132,17 @@
+ 	if (cpm_inl(CPM_OPCR) & OPCR_IDLE)
+ 		return -EBUSY;
+ 
+-	/* clocks and the reset may sleep, so no spinlock around them */
+-	clk_prepare_enable(vpu->clk);
+-	clk_prepare_enable(vpu->ahb1_gate);
+-	clk_prepare_enable(vpu->clk_gate);
++	/* the clocks are prepared at probe; the reset may sleep, so no spinlock around it */
++	clk_enable(vpu->clk);
++	clk_enable(vpu->ahb1_gate);
++	clk_enable(vpu->clk_gate);
+ 
+ 	/* no stop ack: the core is hung, do not use it */
+ 	ret = vpu_reset(dev);
+ 	if (ret < 0) {
+-		clk_disable_unprepare(vpu->clk);
+-		clk_disable_unprepare(vpu->clk_gate);
+-		clk_disable_unprepare(vpu->ahb1_gate);
++		clk_disable(vpu->clk);
++		clk_disable(vpu->clk_gate);
++		clk_disable(vpu->ahb1_gate);
+ 		return ret;
+ 	}
+ 
+@@ -188,9 +189,14 @@
+ 
+ 	cpm_clear_bit(CPM_HELIX_SR, CPM_SRBC);
+ 
+-	clk_disable_unprepare(vpu->clk);
+-	clk_disable_unprepare(vpu->clk_gate);
+-	clk_disable_unprepare(vpu->ahb1_gate);
++	/*
++	 * Release runs under vpu->slock and, from soc_vpu.c, under
++	 * vlist->slock: only clk_disable (atomic), the clocks stay prepared
++	 * until remove (clk_unprepare may sleep).
++	 */
++	clk_disable(vpu->clk);
++	clk_disable(vpu->clk_gate);
++	clk_disable(vpu->ahb1_gate);
+ 	/* Clear completion use_count here to avoid a unhandled irq after vpu off */
+ 
+ 	vpu->done.done = 0;
+@@ -290,7 +296,7 @@
+ 
+ 	if (timed_out && cnode->frame_type == FRAME_TYPE_IVDC) {
+ 		vpu->ivdc_failed = true;
+-		ivdc = ioremap(IVDC_BASE_ADDR, 0x1000);
++		ivdc = vpu->ivdc;
+ 	}
+ 	if (ivdc) {
+ 		helix_ivdc_log(vpu, ivdc, "timeout");
+@@ -311,7 +317,6 @@
+ 	}
+ 	if (ivdc) {
+ 		helix_ivdc_log(vpu, ivdc, ack ? "released" : "still hung");
+-		iounmap(ivdc);
+ 	}
+ 	if (!ack) {
+ 		helix_wedge(vpu);
+@@ -364,12 +369,11 @@
+ 			| VDMA_ACFG_RUN);
+ */
+ 	if (cnode->frame_type == FRAME_TYPE_IVDC) {
+-		void *ivdc_iomap = ioremap(IVDC_BASE_ADDR, 0x1000);
++		/* mapped at probe: START runs under vlist->slock (ioremap may sleep) */
+ 		/*IVDC Fifo Register Write 1*/
+-		writel(1, ivdc_iomap+0x90);
++		writel(1, vpu->ivdc + 0x90);
+ 		/*IVDC Start Register Write 1*/
+-		writel(1, ivdc_iomap+0x88);
+-		iounmap(ivdc_iomap);
++		writel(1, vpu->ivdc + 0x88);
+ 	}
+ 	vpu_writel(vpu, REG_VDMA_TASKRG_T21, VDMA_ACFG_DHA(cnode->dma_addr)
+ 			| VDMA_ACFG_RUN);
+@@ -558,6 +562,13 @@
+ 		goto err_get_vpu_iomem;
+ 	}
+ 
++	vpu->ivdc = ioremap(IVDC_BASE_ADDR, 0x1000);
++	if (!vpu->ivdc) {
++		dev_err(&pdev->dev, "ivdc ioremap failed\n");
++		ret = -ENXIO;
++		goto err_get_ivdc_iomem;
++	}
++
+ 	vpu->ahb1_gate = clk_get(&pdev->dev, "div_ispa");
+ 	if (IS_ERR(vpu->ahb1_gate)) {
+ 		dev_err(&pdev->dev, "ahb1_gate get failed\n");
+@@ -580,6 +591,17 @@
+     }
+     clk_set_rate(vpu->ahb1_gate, 500000000);
+ 
++	/* prepared once (may sleep); open / release only enable / disable */
++	ret = clk_prepare(vpu->clk);
++	if (ret < 0)
++		goto err_prepare_clk;
++	ret = clk_prepare(vpu->ahb1_gate);
++	if (ret < 0)
++		goto err_prepare_ahb1_gate;
++	ret = clk_prepare(vpu->clk_gate);
++	if (ret < 0)
++		goto err_prepare_clk_gate;
++
+ 	spin_lock_init(&vpu->slock);
+ 	mutex_init(&vpu->mutex);
+ 	init_completion(&vpu->done);
+@@ -607,12 +629,20 @@
+ err_vpu_register:
+ 	free_irq(vpu->irq, vpu);
+ err_vpu_request_irq:
++	clk_unprepare(vpu->clk_gate);
++err_prepare_clk_gate:
++	clk_unprepare(vpu->ahb1_gate);
++err_prepare_ahb1_gate:
++	clk_unprepare(vpu->clk);
++err_prepare_clk:
+     clk_put(vpu->clk);
+ err_get_vpu_clk_cgu:
+ 	clk_put(vpu->clk_gate);
+ err_get_vpu_clk_gate:
+ 	clk_put(vpu->ahb1_gate);
+ err_get_ahb1_clk_gate:
++	iounmap(vpu->ivdc);
++err_get_ivdc_iomem:
+ 	iounmap(vpu->iomem);
+ err_get_vpu_iomem:
+ err_get_vpu_resource:
+@@ -628,9 +658,13 @@
+ 
+ 	vpu_unregister(&vpu->vpu.vlist);
+ 	free_irq(vpu->irq, vpu);
++	clk_unprepare(vpu->clk_gate);
++	clk_unprepare(vpu->ahb1_gate);
++	clk_unprepare(vpu->clk);
+     clk_put(vpu->clk);
+ 	clk_put(vpu->clk_gate);
+ 	clk_put(vpu->ahb1_gate);
++	iounmap(vpu->ivdc);
+ 	iounmap(vpu->iomem);
+ 	kfree(vpu);
+ 

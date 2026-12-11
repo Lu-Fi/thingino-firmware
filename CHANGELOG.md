@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 kernel (linux 4.4.94 soc/t41 patch 0006): Helix release and IVDC start without sleeping calls under spinlocks:
+  clocks prepared once at probe (open / release only enable / disable), IVDC window mapped once at probe, like the
+  vendor T23 helix.c (Lu-Fi/openimp#1320). Compile-checked; device proof owed.
+
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next again (openimp faa3d1c85, open-tx-isp 87d8dbcc5; was 7a0af63a9 / 5b33c4950): T32 gamma_ev_* and awb_sat_weight switches.
 
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp 7a0af63a9, open-tx-isp 5b33c4950; was 911327592 / 9ea769f9d): T32 fixes (flip after restart #1317, gc4653 timing as the module vendor #1336, AE speed #1335, BCSH/CLM #1331/#1332, #1322/#1324/#1322 round 2 (MXU2), #1325/#1327/#1329). T41 kernel patch 0005 is present.

@@ -1,0 +1,48 @@
+#!/bin/sh
+# Reset diagnostics (BR2_THINGINO_DIAG_RSTDIAG, kernel JZ_DIAG_RSTDIAG, #1083):
+# save the built-in rstdiag record of the previous reset and log a summary.
+#  /proc/diag_rstdiag_prev: raw window (header "RSTD" + kernel log tail), empty when none.
+#  /tmp/rstdiag-prev.bin (this boot), /etc/rstdiag-last.bin (last record, kept).
+#  Decode on the host: openimp tools/rstdiag/rstdiag_read.py <file> 0
+#  Syslog (tag rstdiag): RECORD reason=panic|oops|emerg comm=... die_epc=... len=...
+#   plus up to 8 "log" lines (panic/diag lines of the record), again after 120 s.
+P=/proc/diag_rstdiag_prev
+F=/tmp/rstdiag-prev.bin
+K=/etc/rstdiag-last.bin
+
+u32() { od -An -tx4 -j "$2" -N 4 "$1" | tr -d ' '; }
+
+report() {
+	if [ ! -s "$F" ]; then
+		logger -t rstdiag "${1}NORECORD (no panic/oops record from the previous boot)"
+		return
+	fi
+	case $((0x$(u32 "$F" 8))) in
+		1) r=panic ;;
+		2) r=oops ;;
+		3) r=emerg ;;
+		*) r=$((0x$(u32 "$F" 8))) ;;
+	esac
+	c=$(dd if="$F" bs=1 skip=32 count=16 2>/dev/null | tr -d '\000')
+	logger -t rstdiag "${1}RECORD reason=$r comm=\"$c\" die_epc=0x$(u32 "$F" 16) die_ra=0x$(u32 "$F" 20) len=$((0x$(u32 "$F" 12))) file=$K"
+	tail -c +65 "$F" | tr -d '\000' | grep -e 'Kernel panic' -e 'diag_' -e 'do_exit' -e 'huh,' | tail -n 8 |
+		while read -r l; do logger -t rstdiag "${1}log $l"; done
+}
+
+case "$1" in
+	start)
+		[ -r "$P" ] || exit 0
+		cat "$P" >"$F" 2>/dev/null
+		[ -s "$F" ] && cp "$F" "$K" && sync
+		report ""
+		(
+			sleep 120
+			report "late "
+		) </dev/null >/dev/null 2>&1 &
+		;;
+	stop | restart | reload) ;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac

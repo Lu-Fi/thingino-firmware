@@ -1,0 +1,462 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-stackguard: dead-task, schedule and IRQ-entry checks, WDT key line, built-in rstdiag (Lu-Fi/openimp#1083)
+
+Diagnostics only (CONFIG_JZ_DIAG_STACKGUARD / CONFIG_JZ_DIAG_RSTDIAG,
+BR2_THINGINO_DIAG_STACKGUARD / BR2_THINGINO_DIAG_RSTDIAG), kernel 3.10,
+never for release images. Applies on top of 0118.
+
+The 2026-12-12 PC420 reset was a diag_wdt pre-timeout panic with the CPU
+in do_exit+0x718, the `for (;;) cpu_relax()` after schedule(): schedule()
+returned in a TASK_DEAD task (CONFIG_BUG=n, so BUG() is empty) and user
+space starved. __schedule() skips the dequeue when PREEMPT_ACTIVE (bit 28)
+is set; on 12-06 the same family showed preempt_count 0xfffffffe. The
+0118 checks never fired: do_IRQ only compares before/after a handler and
+schedule_debug() skips exiting tasks. With STACKGUARD this patch adds:
+
+- do_exit(): schedule() returning in a TASK_DEAD task dumps the task
+  (state, exit_state, flags, on_rq, preempt_count, raw thread_info, canary,
+  top 16 stack words) and panics from its own call site; the in_atomic()
+  note at do_exit entry does the same.
+- __schedule() entry (after preempt_disable): a TASK_DEAD task with
+  PREEMPT_ACTIVE, any of bits 26/27/29-31, any hard-IRQ level, or a broken
+  canary -> dump + panic.
+- do_IRQ() entry: the interrupted task's preempt_count (bits 26/27/29-31,
+  hard-IRQ nesting > 2, preempt depth > 0x40) and canary -> dump of the
+  task and the interrupted epc/ra/sp + panic, close to a stray store.
+- jz_wdt pre-timeout: a key line (current task state/exit_state/flags/
+  on_rq/preempt_count, softirq pending, interrupted epc/ra/sp/status,
+  canary, thread_info words) before and after show_state(): the record
+  keeps only the log tail.
+
+CONFIG_JZ_DIAG_RSTDIAG: the openimp tools/rstdiag record (same layout,
+rstdiag_read.py decodes it) built in and armed at core_initcall on every
+boot; window CONFIG_JZ_DIAG_RSTDIAG_PHYS/SIZE (default 0x5000/0xb000, the
+44 KB hole below the T20/T21 kernel image). A valid record of the
+previous reset is copied to /proc/diag_rstdiag_prev before it is cleared.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/kernel/irq.c
++++ b/arch/mips/kernel/irq.c
+@@ -196,6 +196,10 @@
+ {
+ 	int pc = preempt_count();
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	/* 0119: the interrupted task's count, within 10 ms of a stray store */
++	diag_stackguard_irq_entry(irq, pc);
++#endif
+ 	irq_enter();
+ 	check_stack_overflow();
+ #ifdef CONFIG_JZ_DIAG_STACKGUARD
+--- /dev/null
++++ b/arch/mips/xburst/common/diag_rstdiag.c
+@@ -0,0 +1,122 @@
++/*
++ * diag_rstdiag.c - built-in reset-cause recorder (CONFIG_JZ_DIAG_RSTDIAG,
++ * Lu-Fi/openimp#1083, kernel 3.10 T20/T21, debug kernels only).
++ *
++ * Same record as openimp tools/rstdiag (rstdiag.ko, "RSTD" header +
++ * kernel log tail + die() registers; rstdiag_read.py decodes it), but
++ * armed at every boot from core_initcall: a kmsg dumper (panic, oops,
++ * emergency restart) writes the log tail into a DRAM window that the next
++ * boot does not touch (default phys 0x5000 size 0xb000: the hole below the
++ * kernel image, 0x5000-0x10000 on the PC420). At boot a valid record of
++ * the previous reset is copied to /proc/diag_rstdiag_prev (raw bytes,
++ * whole window) before the magic is cleared. Do not load rstdiag.ko on top.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/kmsg_dump.h>
++#include <linux/notifier.h>
++#include <linux/kdebug.h>
++#include <linux/sched.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/ptrace.h>
++
++#define RD_MAGIC	0x52535444u	/* "RSTD" */
++#define RD_PHYS		CONFIG_JZ_DIAG_RSTDIAG_PHYS
++#define RD_SIZE		CONFIG_JZ_DIAG_RSTDIAG_SIZE
++
++struct rd_rec {
++	u32 magic, seq, reason, len;
++	u32 die_epc, die_ra, die_badv, die_cause;
++	char comm[16];
++	u32 jiffies_lo, pad[3];
++};
++
++static u32 rd_seq;
++static struct pt_regs rd_die_regs;
++static int rd_die_seen;
++static void *rd_prev;
++static size_t rd_prev_len;
++
++static int rd_die(struct notifier_block *nb, unsigned long val, void *data)
++{
++	struct die_args *a = data;
++
++	if (val == DIE_OOPS && a && a->regs && !rd_die_seen) {
++		rd_die_regs = *a->regs;
++		rd_die_seen = 1;
++	}
++	return NOTIFY_DONE;
++}
++static struct notifier_block rd_die_nb = { .notifier_call = rd_die };
++
++static void rd_dump(struct kmsg_dumper *d, enum kmsg_dump_reason reason)
++{
++	struct rd_rec *r = (struct rd_rec *)(0xa0000000u | RD_PHYS);	/* KSEG1: no flush needed */
++	size_t n = 0;
++
++	memset(r, 0, sizeof(*r));
++	r->seq = ++rd_seq;
++	r->reason = reason;
++	if (rd_die_seen) {
++		r->die_epc = rd_die_regs.cp0_epc;
++		r->die_ra = rd_die_regs.regs[31];
++		r->die_badv = rd_die_regs.cp0_badvaddr;
++		r->die_cause = rd_die_regs.cp0_cause;
++	}
++	strncpy(r->comm, current->comm, sizeof(r->comm) - 1);
++	r->jiffies_lo = (u32)jiffies;
++	kmsg_dump_get_buffer(d, false, (char *)(r + 1), RD_SIZE - sizeof(*r) - 1, &n);
++	((char *)(r + 1))[n] = 0;
++	r->len = n;
++	wmb();
++	r->magic = RD_MAGIC;
++	wmb();
++}
++static struct kmsg_dumper rd_dumper = { .dump = rd_dump, .max_reason = KMSG_DUMP_EMERG };
++
++static int rd_prev_show(struct seq_file *m, void *v)
++{
++	if (rd_prev)
++		seq_write(m, rd_prev, rd_prev_len);
++	return 0;
++}
++
++static int rd_prev_open(struct inode *inode, struct file *file)
++{
++	return single_open_size(file, rd_prev_show, NULL, RD_SIZE + PAGE_SIZE);
++}
++
++static const struct file_operations rd_prev_fops = {
++	.open		= rd_prev_open,
++	.read		= seq_read,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static int __init diag_rstdiag_init(void)
++{
++	struct rd_rec *r = (struct rd_rec *)(0xa0000000u | RD_PHYS);
++	int ret;
++
++	if (r->magic == RD_MAGIC && r->len < RD_SIZE) {
++		rd_prev = kmalloc(RD_SIZE, GFP_KERNEL);
++		if (rd_prev) {
++			memcpy(rd_prev, r, RD_SIZE);
++			rd_prev_len = RD_SIZE;
++		}
++	}
++	r->magic = 0;
++	wmb();
++	ret = kmsg_dump_register(&rd_dumper);
++	if (ret)
++		return ret;
++	register_die_notifier(&rd_die_nb);
++	proc_create("diag_rstdiag_prev", 0400, NULL, &rd_prev_fops);
++	pr_info("rstdiag: built-in, armed, record at phys %08x size %x, previous record %s\n",
++		RD_PHYS, RD_SIZE, rd_prev ? "saved in /proc/diag_rstdiag_prev" : "none");
++	return 0;
++}
++core_initcall(diag_rstdiag_init);
+--- a/arch/mips/xburst/common/diag_stackguard.c
++++ b/arch/mips/xburst/common/diag_stackguard.c
+@@ -26,6 +26,8 @@
+ #include <linux/string.h>
+ #include <linux/diag_stackguard.h>
+ #include <asm/thread_info.h>
++#include <asm/irq_regs.h>
++#include <asm/ptrace.h>
+ 
+ #define SG "diag_stackguard: "
+ 
+@@ -116,6 +118,89 @@
+ 	}
+ }
+ 
++/* ---- 0119: task state checks (#1083, 2026-12-12 dead-task spin) ---- */
++static unsigned long sg_task_ti[8], sg_task_top[16];
++
++void diag_stackguard_task(const char *where, struct task_struct *t)
++{
++	struct thread_info *ti = current_thread_info();
++	unsigned long top = (unsigned long)ti + THREAD_SIZE;
++	long state = -1;
++	int exit_state = -1, on_rq = -1;
++	unsigned int flags = 0;
++	pid_t pid = -1;
++	char comm[TASK_COMM_LEN] = "?";
++	bool ok;
++
++	/* raw words first, before printk touches anything */
++	memcpy(sg_task_ti, ti, sizeof(sg_task_ti));
++	memcpy(sg_task_top, (void *)(top - sizeof(sg_task_top)), sizeof(sg_task_top));
++	ok = virt_addr_valid(t) &&
++	     !probe_kernel_read(&state, (const void *)&t->state, sizeof(state)) &&
++	     !probe_kernel_read(&exit_state, &t->exit_state, sizeof(exit_state)) &&
++	     !probe_kernel_read(&on_rq, &t->on_rq, sizeof(on_rq)) &&
++	     !probe_kernel_read(&flags, &t->flags, sizeof(flags)) &&
++	     !probe_kernel_read(&pid, &t->pid, sizeof(pid)) &&
++	     !probe_kernel_read(comm, t->comm, sizeof(comm));
++	comm[sizeof(comm) - 1] = 0;
++	printk(KERN_EMERG SG "%s: task %p %s/%d%s state=%#lx exit_state=%#x flags=%#x on_rq=%d "
++	       "preempt_count=%#x ti=%p ti->task=%p ti_flags=%#lx canary %08lx (%s)\n",
++	       where, t, comm, pid, ok ? "" : " (task UNREADABLE)", state, exit_state, flags,
++	       on_rq, (unsigned int)sg_task_ti[5], ti, (void *)sg_task_ti[0], sg_task_ti[2],
++	       *(unsigned long *)(ti + 1),
++	       *(unsigned long *)(ti + 1) == STACK_END_MAGIC ? "ok" : "OVERWRITTEN");
++	sg_words("thread_info", sg_task_ti, 8);
++	sg_words("stack top 16 words", sg_task_top, 16);
++}
++
++void diag_stackguard_irq_entry(unsigned int irq, unsigned int pc)
++{
++	struct pt_regs *regs = get_irq_regs();
++
++	if (likely(!diag_stackguard_pc_bad(pc) && diag_stackguard_canary_ok()))
++		return;
++	diag_stackguard_task("irq-entry", current);
++	if (regs)
++		printk(KERN_EMERG SG "irq-entry: irq %u interrupted epc=%08lx ra=%08lx sp=%08lx status=%08lx\n",
++		       irq, regs->cp0_epc, regs->regs[31], regs->regs[29], regs->cp0_status);
++	/* snapshot + print, then a sane count for printk/panic */
++	diag_stackguard_report("irq-entry", irq, "?", 0, (int)pc);
++	panic("diag_stackguard: irq %u entered with preempt_count %#x", irq, pc);
++}
++
++void diag_stackguard_sched_check(struct task_struct *prev)
++{
++	unsigned int pc = preempt_count();
++	bool dead_active = prev->state == TASK_DEAD && (pc & PREEMPT_ACTIVE);
++
++	if (likely(!dead_active && !(pc & DIAG_PC_BAD_BITS) && !(pc & HARDIRQ_MASK) &&
++		   diag_stackguard_canary_ok()))
++		return;
++	diag_stackguard_task(dead_active ? "schedule-dead-active" : "schedule-entry", prev);
++	diag_stackguard_report("schedule", 0, prev->comm, 1, (int)pc);
++	if (dead_active)
++		panic("diag_stackguard: schedule() of a TASK_DEAD task with PREEMPT_ACTIVE, preempt_count %#x", pc);
++	panic("diag_stackguard: schedule() entered with preempt_count %#x", pc);
++}
++
++void __noreturn diag_stackguard_exit_returned(struct task_struct *tsk)
++{
++	unsigned int pc = preempt_count();
++
++	diag_stackguard_task("do_exit-returned", tsk);
++	diag_stackguard_report("do_exit-returned", 0, tsk->comm, 1, (int)pc);
++	panic("do_exit: schedule() returned (state %#lx preempt_count %#x)", tsk->state, pc);
++}
++
++void __noreturn diag_stackguard_exit_atomic(struct task_struct *tsk)
++{
++	unsigned int pc = preempt_count();
++
++	diag_stackguard_task("do_exit-atomic", tsk);
++	diag_stackguard_report("do_exit-atomic", 0, tsk->comm, 0, (int)pc);
++	panic("do_exit: %s[%d] exited with preempt_count %#x", tsk->comm, tsk->pid, pc);
++}
++
+ /* ---- minimum free stack ---- */
+ static unsigned long sg_irq_min = THREAD_SIZE;
+ static unsigned int sg_irq_min_irq;
+--- a/arch/mips/xburst/common/Makefile
++++ b/arch/mips/xburst/common/Makefile
+@@ -11,3 +11,4 @@
+ obj-y += jz_notifier.o
+ obj-$(CONFIG_JZ_DIAG_LASTPANIC) += diag_lastpanic.o
+ obj-$(CONFIG_JZ_DIAG_STACKGUARD) += diag_stackguard.o
++obj-$(CONFIG_JZ_DIAG_RSTDIAG) += diag_rstdiag.o
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -176,6 +176,32 @@
+ 	  timeout - 18 s, panic with a show_state() task dump.
+ 	  Diagnostics builds only, never release images.
+ 
++config JZ_DIAG_RSTDIAG
++	depends on MACH_XBURST
++	bool "built-in reset-cause recorder in a reset-surviving DRAM window (diagnostics)"
++	default n
++	help
++	  Debug kernel for Lu-Fi/openimp#1083 (kernel 3.10). The record of
++	  openimp tools/rstdiag (rstdiag.ko) armed at every boot: a kmsg
++	  dumper copies the kernel log tail and the die() registers into a
++	  DRAM window at panic/oops time. The next boot copies a valid
++	  record to /proc/diag_rstdiag_prev before clearing it. The window
++	  must be proven to survive a reset on the board.
++	  Diagnostics builds only, never release images.
++
++config JZ_DIAG_RSTDIAG_PHYS
++	hex "rstdiag window physical address"
++	depends on JZ_DIAG_RSTDIAG
++	default 0x5000
++	help
++	  T20/T21 (kernel code at 0x10000): 0x5000, the hole below the
++	  kernel image that neither U-Boot nor the kernel writes.
++
++config JZ_DIAG_RSTDIAG_SIZE
++	hex "rstdiag window size"
++	depends on JZ_DIAG_RSTDIAG
++	default 0xb000
++
+ config TRAPS_USE_TCSM_CHECK
+ 	depends on TRAPS_USE_TCSM
+ 	bool "check tcsm when power resume"
+--- a/drivers/watchdog/jz_wdt.c
++++ b/drivers/watchdog/jz_wdt.c
+@@ -83,6 +83,8 @@
+ #include <linux/ktime.h>
+ #include <linux/sched.h>
+ #include <linux/mm.h>
++#include <linux/interrupt.h>
++#include <asm/irq_regs.h>
+ 
+ #define DIAG_WDT_MIN_TIMEOUT	60	/* s: only the boot feeder (-T 60) */
+ #define DIAG_WDT_PERIOD		3	/* s between checks */
+@@ -106,13 +108,34 @@
+ 	diag_wdt_armed_timeout = timeout;
+ }
+ 
++/* 0119: the key values of the interrupted task (the hrtimer runs in its
++ * hard-IRQ context), printed before AND after show_state(): the record
++ * keeps only the log tail and the full dump is larger than the window */
++static void diag_wdt_key(const char *when, s64 silent_ms, unsigned int timeout)
++{
++	struct pt_regs *regs = get_irq_regs();
++	struct thread_info *ti = current_thread_info();
++	unsigned long *w = (unsigned long *)ti;
++
++	printk(KERN_EMERG "diag_wdt: key(%s) silent=%lld ms timeout=%u s current=%s/%d state=%#lx "
++	       "exit_state=%#x flags=%#x on_rq=%d preempt_count=%#x softirq_pending=%#x "
++	       "epc=%08lx ra=%08lx sp=%08lx status=%08lx canary=%08lx ti=%08lx %08lx %08lx %08lx %08lx %08lx\n",
++	       when, silent_ms, timeout, current->comm, current->pid, current->state,
++	       current->exit_state, current->flags, current->on_rq, preempt_count(),
++	       local_softirq_pending(), regs ? regs->cp0_epc : 0, regs ? regs->regs[31] : 0,
++	       regs ? regs->regs[29] : 0, regs ? regs->cp0_status : 0,
++	       *(unsigned long *)(ti + 1), w[0], w[1], w[2], w[3], w[4], w[5]);
++}
++
+ static void diag_wdt_pretimeout(s64 silent_ms, unsigned int timeout)
+ {
+ 	struct sysinfo si;
+ 
+ 	printk(KERN_EMERG "diag_wdt: watchdog feeder silent for %lld ms (timeout %u s): task dump follows\n",
+ 	       silent_ms, timeout);
++	diag_wdt_key("before", silent_ms, timeout);
+ 	show_state();
++	diag_wdt_key("after", silent_ms, timeout);
+ 	si_meminfo(&si);
+ 	printk(KERN_EMERG "diag_wdt: feeder silent %lld ms, timeout %u s, current %s/%d, free %lu KiB, "
+ 	       "uptime %lu s\n", silent_ms, timeout, current->comm, current->pid,
+--- a/include/linux/diag_stackguard.h
++++ b/include/linux/diag_stackguard.h
+@@ -6,6 +6,10 @@
+ #ifndef _LINUX_DIAG_STACKGUARD_H
+ #define _LINUX_DIAG_STACKGUARD_H
+ 
++#include <linux/hardirq.h>
++
++struct task_struct;
++
+ #ifdef CONFIG_JZ_DIAG_STACKGUARD
+ /* Print thread_info, canary, stack_not_used, lowest 64 stack words and
+  * the current task. Callers panic() afterwards (own call site each, so
+@@ -16,6 +20,30 @@
+ bool diag_stackguard_canary_ok(void);
+ /* record the free stack at hard-IRQ entry (minimum for /proc/diag_stackmin) */
+ void diag_stackguard_irq_sample(unsigned int irq);
++
++/* 0119 (#1083, 2026-12-12 dead-task spin): preempt_count words that no
++ * legal path produces: NMI bit (no NMI on XBurst), bits 27/29-31, a
++ * hard-IRQ nesting > 2 or a preempt depth > 0x40. PREEMPT_ACTIVE (bit 28)
++ * alone is legal (preempt_schedule). */
++#define DIAG_PC_BAD_BITS	0xec000000u
++static inline bool diag_stackguard_pc_bad(unsigned int pc)
++{
++	return (pc & DIAG_PC_BAD_BITS) ||
++	       ((pc & HARDIRQ_MASK) >> HARDIRQ_SHIFT) > 2 ||
++	       (pc & PREEMPT_MASK) > 0x40;
++}
++/* print state, exit_state, flags, on_rq, preempt_count, the raw
++ * thread_info words, the canary and the top of the kernel stack of the
++ * running task (t = current) */
++void diag_stackguard_task(const char *where, struct task_struct *t);
++/* do_IRQ entry: the interrupted task's preempt_count (no return when bad) */
++void diag_stackguard_irq_entry(unsigned int irq, unsigned int pc);
++/* __schedule entry, after preempt_disable (no return when bad) */
++void diag_stackguard_sched_check(struct task_struct *prev);
++/* do_exit: schedule() returned in a TASK_DEAD task; never returns */
++void __noreturn diag_stackguard_exit_returned(struct task_struct *tsk);
++/* do_exit entry with in_atomic() (was a KERN_INFO note); never returns */
++void __noreturn diag_stackguard_exit_atomic(struct task_struct *tsk);
+ #endif
+ 
+ #endif
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -58,6 +58,7 @@
+ #include <asm/unistd.h>
+ #include <asm/pgtable.h>
+ #include <asm/mmu_context.h>
++#include <linux/diag_stackguard.h>
+ 
+ static void exit_mm(struct task_struct * tsk);
+ 
+@@ -760,6 +761,10 @@
+ 	smp_mb();
+ 	raw_spin_unlock_wait(&tsk->pi_lock);
+ 
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	if (unlikely(in_atomic()))
++		diag_stackguard_exit_atomic(tsk);
++#endif
+ 	if (unlikely(in_atomic()))
+ 		printk(KERN_INFO "note: %s[%d] exited with preempt_count %d\n",
+ 				current->comm, task_pid_nr(current),
+@@ -878,6 +883,10 @@
+ 	tsk->state = TASK_DEAD;
+ 	tsk->flags |= PF_NOFREEZE;	/* tell freezer to ignore us */
+ 	schedule();
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	/* 0119: was a silent spin below with CONFIG_BUG=n (2026-12-12) */
++	diag_stackguard_exit_returned(tsk);
++#endif
+ 	BUG();
+ 	/* Avoid "noreturn function does return".  */
+ 	for (;;)
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -85,6 +85,7 @@
+ #include "sched.h"
+ #include "../workqueue_internal.h"
+ #include "../smpboot.h"
++#include <linux/diag_stackguard.h>
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/sched.h>
+@@ -2962,6 +2963,10 @@
+ 	prev = rq->curr;
+ 
+ 	schedule_debug(prev);
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++	/* 0119: a dead task with PREEMPT_ACTIVE skips the dequeue below */
++	diag_stackguard_sched_check(prev);
++#endif
+ 
+ 	if (sched_feat(HRTICK))
+ 		hrtick_clear(rq);

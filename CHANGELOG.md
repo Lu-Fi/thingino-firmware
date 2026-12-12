@@ -4,6 +4,16 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Dead-task diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0119 on top of
+  0118. With `BR2_THINGINO_DIAG_STACKGUARD`: schedule() returning in a TASK_DEAD task in do_exit() (the 2026-12-12
+  PC420 dead-task spin, silent with CONFIG_BUG=n), a TASK_DEAD task entering __schedule() with PREEMPT_ACTIVE, an
+  impossible preempt_count (bits 26/27/29-31, hard-IRQ level) at __schedule() entry or at do_IRQ() entry (interrupted
+  task, hard-IRQ nesting > 2, depth > 0x40), and do_exit() in atomic context now dump the task (state, exit_state,
+  flags, on_rq, preempt_count, raw thread_info, canary, stack top) and panic from their own call sites. The jz_wdt
+  pre-timeout prints a key line (task state, preempt_count, softirq pending, interrupted epc/ra/sp) before and after
+  show_state(). New `BR2_THINGINO_DIAG_RSTDIAG` (kernel `JZ_DIAG_RSTDIAG`): the openimp tools/rstdiag record built in
+  and armed at every boot, 44 KB window phys 0x5000 (T20/T21); `S02rstdiag` saves the previous record to
+  /tmp/rstdiag-prev.bin and /etc/rstdiag-last.bin and logs a summary (tag rstdiag).
 - Stack guard diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0118
   + `BR2_THINGINO_DIAG_STACKGUARD` (needs `BR2_THINGINO_DIAG_KDEBUG`, kernel 3.10). A bad preempt_count at
   softirq entry/exit ("huh, entered softirq ..."), after a hard IRQ handler, or an overwritten STACK_END_MAGIC

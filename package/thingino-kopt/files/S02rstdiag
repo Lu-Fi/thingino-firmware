@@ -10,7 +10,8 @@ P=/proc/diag_rstdiag_prev
 F=/tmp/rstdiag-prev.bin
 K=/etc/rstdiag-last.bin
 
-u32() { od -An -tx4 -j "$2" -N 4 "$1" | tr -d ' '; }
+# busybox od has no -A/-j/-N: hexdump (native little-endian word)
+u32() { hexdump -s "$2" -n 4 -e '1/4 "%08x"' "$1"; }
 
 report() {
 	if [ ! -s "$F" ]; then

@@ -257,6 +257,19 @@ OPEN_TX_ISP_POST_INSTALL_TARGET_HOOKS += OPEN_TX_ISP_INSTALL_MODULES_D
 endif
 endif
 
+# T41 on 7.x: the AVPU (EL200) encoder driver is a kernel module
+# (drivers/misc/avpu, CONFIG_INGENIC_AVPU=m); load it with the camera's
+# clock settings like the SDK path's 10-avpu does on 4.4.
+ifeq ($(SOC_FAMILY)-$(KERNEL_VERSION),t41-7.3.6)
+ifeq ($(BR2_THINGINO_DEV_CAMERA),y)
+define OPEN_TX_ISP_INSTALL_AVPU_MODULES_D
+	$(INSTALL) -d $(TARGET_DIR)/etc/modules.d
+	echo "avpu $(AVPU_CLK_SRC) $(AVPU_CLK)" > $(TARGET_DIR)/etc/modules.d/10-avpu
+endef
+OPEN_TX_ISP_POST_INSTALL_TARGET_HOOKS += OPEN_TX_ISP_INSTALL_AVPU_MODULES_D
+endif
+endif
+
 ifeq ($(SOC_FAMILY)-$(KERNEL_VERSION),t31-7.3.6)
 define OPEN_TX_ISP_INSTALL_IPU_MODULES_D
 	$(INSTALL) -d $(TARGET_DIR)/etc/modules.d

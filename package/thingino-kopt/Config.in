@@ -622,6 +622,20 @@ config BR2_THINGINO_DIAG_STACKGUARD
 	  panics with a show_state() dump before the hardware bite. RCU
 	  stall timeout 21 s. Never for release images.
 
+config BR2_THINGINO_DIAG_RSTDIAG
+	bool "Built-in rstdiag record (kernel log tail at panic, every boot)"
+	depends on KERNEL_VERSION_3
+	help
+	  Kernel option JZ_DIAG_RSTDIAG (kernel patch 0119,
+	  Lu-Fi/openimp#1083): the openimp tools/rstdiag record built into
+	  the kernel and armed at every boot. At panic/oops the kernel log
+	  tail (44 KB) and the die() registers go into the DRAM hole below
+	  the kernel image (phys 0x5000-0x10000, T20/T21). S02rstdiag saves
+	  the record of the previous reset to /tmp/rstdiag-prev.bin and
+	  /etc/rstdiag-last.bin and logs a summary (tag rstdiag). Prove
+	  that the window survives a reset on a new board first.
+	  Never for release images.
+
 config BR2_THINGINO_LOWMEM
 	bool "32 MB low-memory tuning"
 	depends on KERNEL_VERSION_3

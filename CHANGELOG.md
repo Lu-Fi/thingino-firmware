@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp 74abccdde, open-tx-isp 804d2165c; was e1ce6c787 /
+  69ecd1fae): T33 AE sensor exposure at the vendor frame-done point (Lu-Fi/openimp#1333), T33 IVDC JPEG no longer holds
+  the encoder group (#1442), T33 H.265 P-picture ODMA 0x10188 as vendor (#1443). Base of the T33L light-box gate image (#230).
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp e1ce6c787, open-tx-isp 69ecd1fae; was aa42af3cd /
   5a6dcda92): T32/T33 face AWB on the live AWB and tuning getters before stream-on (Lu-Fi/openimp#1359, #1358), T40
   early tuning-set replay (#1360). Base of the T33L light-box image (Lu-Fi/openimp#230).

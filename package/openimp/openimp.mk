@@ -15,7 +15,7 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # THINGINO_USER_DIR) and
 # run `make rebuild-openimp`. Buildroot then rsyncs that tree, skips the
 # download/hash check, and the .hash entry below is not used.
-OPENIMP_VERSION = e1ce6c787fdfa813cef758b4ffd0c067b47849f1
+OPENIMP_VERSION = dc763bee881e3d37f33fe1a8d07a3e7414349d94
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
 # license file for legal-info to collect.

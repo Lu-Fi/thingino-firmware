@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T20 diagnostics image (Lu-Fi/openimp#1142, diagnostics only, never release images): the 0117/0118/0119 diag set
+  of the T21 (panic caller sled, stack guard + jz_wdt pre-timeout, dead-task/IRQ-entry checks, built-in rstdiag at
+  phys 0x5000) also on the T20X 3.10.14 kernel (same `_text` 0x80010000 and 16-byte sled layout as the T21; kernel
+  text 0x37ded0 fits the 2^17 x 32-byte caller buckets). openimp, open-tx-isp: pins to the latest Lu-Fi next
+  (openimp dc763bee8, open-tx-isp 0817ac2b3; was e1ce6c787 / 69ecd1fae).
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp e1ce6c787, open-tx-isp 69ecd1fae; was aa42af3cd /
   5a6dcda92): T32/T33 face AWB on the live AWB and tuning getters before stream-on (Lu-Fi/openimp#1359, #1358), T40
   early tuning-set replay (#1360). Base of the T33L light-box image (Lu-Fi/openimp#230).

@@ -1,11 +1,55 @@
 (function () {
+  const preview = $("#preview");
+  if (preview) {
+    // The stream dies with a camera reboot or a streamer restart. Reconnect
+    // with a growing delay; a plain <img> keeps the last frame or stays blank.
+    const previewSrc = preview.getAttribute("src");
+    let retryMs = 2000;
+    let retryTimer = null;
+    const streamUrl = () =>
+      `${previewSrc}${previewSrc.includes("?") ? "&" : "?"}_=${new Date().getTime()}`;
+    const reconnect = () => {
+      if (retryTimer || document.hidden) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        preview.src = streamUrl();
+      }, retryMs);
+      retryMs = Math.min(retryMs * 2, 30000);
+    };
+    preview.addEventListener("load", () => {
+      retryMs = 2000;
+    });
+    preview.addEventListener("error", reconnect);
+    if (preview.complete && preview.naturalWidth === 0) reconnect();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && preview.naturalWidth === 0) reconnect();
+    });
+  }
+
   const chartCanvas = $("#dataChart");
-  const paranoidBanner = $("#paranoid-banner");
+  const chartBanner = $("#chart-banner");
   const chartContainer = $("#chart-container");
 
   if (!chartCanvas || typeof Chart === "undefined") {
-    // Chart.js not loaded (paranoid mode or offline): show warning, keep preview + stats
-    if (paranoidBanner) paranoidBanner.classList.add("visible");
+    // Chart.js not loaded: say why instead of always blaming paranoid mode.
+    const paranoid = window.__paranoid === true;
+    const icon = $("#chart-banner-icon");
+    const title = $("#chart-banner-title");
+    const text = $("#chart-banner-text");
+    if (icon) {
+      icon.className = `bi ${paranoid ? "bi-shield-shaded" : "bi-exclamation-triangle"}`;
+    }
+    if (title) {
+      title.textContent = paranoid
+        ? "Chart unavailable in Paranoid Mode"
+        : "Chart library failed to load";
+    }
+    if (text) {
+      text.innerHTML = paranoid
+        ? 'This chart uses an online library. Disable Paranoid Mode in <a href="/config-webui.html">Web UI Settings</a> to load it, or view the live preview and stats on the left.'
+        : 'The Chart.js library could not be loaded. Check this camera or browser internet access, or enable Paranoid Mode in <a href="/config-webui.html">Web UI Settings</a> to use a bundled copy. The live preview and stats still work.';
+    }
+    if (chartBanner) chartBanner.classList.add("visible");
     if (chartContainer) chartContainer.style.display = "none";
     return;
   }

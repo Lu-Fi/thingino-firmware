@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp ac1aada9f, open-tx-isp 566755667; was de1cfd93e /
+  5918676ad): T33 isp-m0 proc read without the register-list compare (list_check, Lu-Fi/openimp#1509, #1322). Base of the
+  T33L CPU-check image, cycle 5 (#230).
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp de1cfd93e, open-tx-isp 5918676ad; was e1ce6c787 /
   69ecd1fae): T33 gain blocks after every stream start (Lu-Fi/openimp#1454), T33 scaler level (#1495), TMO overflow path and
   proc AWB global gains (#1498, #1499), T32/T33 flicker Plus (#1341). Base of the T33L light-box gate image, cycle 4 (#230).

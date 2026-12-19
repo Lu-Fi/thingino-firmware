@@ -5,7 +5,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 ## Unreleased (Lu-Fi fork)
 
 - thingino-motors: v2 (subcommand CLI, JSON line protocol, poll-loop daemon) on every kernel, from Lu-Fi/thingino-motors
-  v2-websocket-v2 469a486a (upstream v2 aa28843 + seven fixes offered upstream, opt-in picture flips from the
+  v2-lufi 8489b7dd (upstream v2 aa28843 + seven fixes offered upstream, the WebSocket and opt-in picture flips from the
   streamer config, set on timps builds). BR2_PACKAGE_THINGINO_MOTORS_WS (default y
   with timps) builds the optional WebSocket listener into the daemon and sets motors.ws_enabled; joystick and held-button
   moves now stop when the tab closes or the client goes quiet (Lu-Fi/openimp#1569), and a restart keeps the kernel

@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- aperto sync 2026-12-19: upstream aperto merged after our PRs went upstream (themactep #2641 #2642 #2645 #2646 #2647 #2648).
+  The fork now takes the QC3 profile from configs/cameras-exp (upstream location; the configs/cameras copy is gone),
+  upstream timps.mk/timps-motion (no send2train on aperto; the file only exists on ciao), the upstream battery webui
+  and the shellcheck-clean diag scripts.
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp e1ce6c787, open-tx-isp 69ecd1fae; was aa42af3cd /
   5a6dcda92): T32/T33 face AWB on the live AWB and tuning getters before stream-on (Lu-Fi/openimp#1359, #1358), T40
   early tuning-set replay (#1360). Base of the T33L light-box image (Lu-Fi/openimp#230).

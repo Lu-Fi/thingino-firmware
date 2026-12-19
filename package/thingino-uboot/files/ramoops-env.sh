@@ -12,17 +12,27 @@
 # Idempotent: a second run sees the ramoops args and the shortened osmem and stops.
 set -e
 f=$1 fam=$2 ram=$3 rmem=$4 ispmem=${5:-0} kb=${6:-128} low=${7:-0}
-[ -f "$f" ] || { echo "ramoops-env: no $f" >&2; exit 1; }
-case "$fam" in t40|t41|a1) echo "ramoops-env: $fam not supported" >&2; exit 1;; esac
-case "$fam" in t10|t20) top=$((ram - rmem - ispmem));; *) top=$((ram - rmem));; esac
+[ -f "$f" ] || {
+	echo "ramoops-env: no $f" >&2
+	exit 1
+}
+case "$fam" in t40 | t41 | a1)
+	echo "ramoops-env: $fam not supported" >&2
+	exit 1
+	;;
+esac
+case "$fam" in t10 | t20) top=$((ram - rmem - ispmem)) ;; *) top=$((ram - rmem)) ;; esac
 size=$((kb * 1024))
 if [ "$low" -gt 0 ]; then
 	# hole = ramoops + 64 KB test window; Linux RAM = [0, low) + [hole end, top)
-	[ "$low" -le 28 ] || { echo "ramoops-env: LOW_MB $low too high (U-Boot malloc arena)" >&2; exit 1; }
+	[ "$low" -le 28 ] || {
+		echo "ramoops-env: LOW_MB $low too high (U-Boot malloc arena)" >&2
+		exit 1
+	}
 	hole_kb=$((kb + 64))
 	addr=$((low * 1048576))
 	rest_kb=$((top * 1024 - low * 1024 - hole_kb))
-	osmem_val=$(printf '%sM@0x0 mem=%sK@0x%x' $low $rest_kb $((addr + hole_kb * 1024)))
+	osmem_val=$(printf '%sM@0x0 mem=%sK@0x%x' "$low" "$rest_kb" $((addr + hole_kb * 1024)))
 else
 	osmem_kb=$((top * 1024 - kb))
 	addr=$((osmem_kb * 1024))
@@ -33,7 +43,7 @@ rec=$((size / 4))
 if grep -q '^osmem=' "$f"; then
 	sed -i "s|^osmem=.*|osmem=${osmem_val}|" "$f"
 else
-	echo "osmem=${osmem_val}" >> "$f"
+	echo "osmem=${osmem_val}" >>"$f"
 fi
 if ! grep -q '^bootcmd=.*ramoops\.' "$f"; then
 	args=$(printf 'ramoops.mem_address=0x%x ramoops.mem_size=0x%x ramoops.console_size=0x%x ramoops.record_size=0x%x ramoops.dump_oops=1' $addr $size $cons $rec)

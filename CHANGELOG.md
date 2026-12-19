@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp e3e693786, open-tx-isp b38b41e54; was 12d662137 /
+  a261ded6e): 101 open-tx-isp commits (de-lift/dead-code rounds, driver fixes) and openimp docs/status only. Base of
+  the T33L light-box gate image 1219 (the 1218 image was over the runner provenance limit, openimp #1557).
 - openimp, open-tx-isp: pins bumped to the latest Lu-Fi next (openimp 12d662137, open-tx-isp a261ded6e; was ac1aada9f /
   566755667): T33 review fixes (stream-off stops defog/LCE/AF works #1512, bounded MSCA drain #1513, isp-m0 tuning state #1514,
   small items #1516). Base of the T33L light-box gate image, cycle 7 (#230).

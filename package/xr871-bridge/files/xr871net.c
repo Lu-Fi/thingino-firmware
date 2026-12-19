@@ -16,8 +16,16 @@
  * With the stock XR871 firmware the ready line is never raised for this
  * protocol; xr871net then just backs off and does nothing harmful.
  *
- * usage: xr871net [-b] [-v] [-U] [-d /dev/spidev0.0] [-g 77] [-i wlan0]
+ * usage: xr871net [-b] [-v] [-U] [-P] [-d /dev/spidev0.0] [-g 77] [-i wlan0]
  *                 [-s hz]
+ *   -P  poll the ready line (sysfs read every 200 us) instead of waiting
+ *       for its rising edge
+ *   -S  small transfers only (no SPIF_BIG_SIZE even if the XR871 offers it)
+ *
+ * Big transfers: when the XR871 reports SPIF_CAP_VARLEN, frames carry
+ * SPIF_F_BIG and every following transfer is SPIF_BIG_SIZE; queued TAP
+ * frames are packed into one SPIF_ETHN (fewer transfers, less CPU). Bad
+ * frames in a row drop back to small transfers for a while.
  *   -U  bring the interface up and start udhcpc (tests without the
  *       Thingino network scripts; normally ifup owns wlan0 via
  *       /etc/network/interfaces.d/wlan0)
@@ -56,7 +64,11 @@ static const char *spi_dev = "/dev/spidev0.0";
 static const char *ifname = "wlan0";
 static int ready_gpio = 77;
 static uint32_t speed = 10000000;
-static int verbose, up_dhcp;
+static int verbose, up_dhcp, force_poll, force_small;
+static int xr_varlen;		/* XR871 offers big transfers (SPIF_CAP_VARLEN) */
+static long big_off_until;	/* back to small transfers until this ms */
+#define BIG_BAD_LIMIT 8		/* bad frames in a row in big mode */
+#define BIG_OFF_MS 30000
 static volatile sig_atomic_t stop;
 
 static unsigned long n_tx, n_rx, n_bad, n_xfer, n_notready;
@@ -105,6 +117,7 @@ static int write_file(const char *path, const char *s)
 }
 
 static int gpio_fd = -1;
+static int gpio_edge;	/* the value fd signals the rising edge (POLLPRI) */
 
 static int ready_open(void)
 {
@@ -118,6 +131,8 @@ static int ready_open(void)
 		write_file("/sys/class/gpio/export", n);
 	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/direction", ready_gpio);
 	write_file(p, "in");
+	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/edge", ready_gpio);
+	gpio_edge = !force_poll && write_file(p, "rising") == 0;
 	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/value", ready_gpio);
 	gpio_fd = open(p, O_RDONLY | O_CLOEXEC);
 	return gpio_fd >= 0 ? 0 : -1;
@@ -134,14 +149,28 @@ static int ready(void)
 	return c == '1';
 }
 
+/*
+ * Wait for the ready line. With an edge, read the value first (this also
+ * clears a pending event) and sleep in poll() until the next rising edge:
+ * an edge after that read wakes poll() at once, so none is missed.
+ */
 static int wait_ready(void)
 {
 	long end = now_ms() + READY_TIMEOUT_MS;
 
 	while (!ready()) {
-		if (now_ms() > end)
+		long left = end - now_ms();
+
+		if (left < 0)
 			return -1;
-		usleep(200);
+		if (gpio_edge) {
+			struct pollfd pf = { gpio_fd, POLLPRI | POLLERR, 0 };
+
+			if (poll(&pf, 1, left + 1) < 0 && errno != EINTR)
+				gpio_edge = 0;
+		} else {
+			usleep(200);
+		}
 	}
 	return 0;
 }
@@ -179,14 +208,14 @@ static int spi_open(void)
 	return fd;
 }
 
-static int xfer(int fd, const uint8_t *tx, uint8_t *rx)
+static int xfer(int fd, const uint8_t *tx, uint8_t *rx, int len)
 {
 	struct spi_ioc_transfer t;
 
 	memset(&t, 0, sizeof(t));
 	t.tx_buf = (unsigned long)tx;
 	t.rx_buf = (unsigned long)rx;
-	t.len = SPIF_SIZE;
+	t.len = len;
 	t.speed_hz = speed;
 	t.bits_per_word = 8;
 	return ioctl(fd, SPI_IOC_MESSAGE(1), &t) < 0 ? -1 : 0;
@@ -250,8 +279,19 @@ static void write_status(int rssi)
 	rename("/run/xr871net.status.tmp", "/run/xr871net.status");
 }
 
-static void handle_info(const uint8_t *p)
+static void handle_info(const uint8_t *p, int len)
 {
+	if (len > SPIF_INFO_CAPS) {
+		int v = (p[SPIF_INFO_CAPS] & SPIF_CAP_VARLEN) != 0;
+
+		if (v != xr_varlen)
+			logk("XR871 %s big transfers%s", v ? "offers" : "has no",
+			     v && force_small ? " (off: -S)" : "");
+		xr_varlen = v;
+	} else {
+		xr_varlen = 0;
+	}
+
 	static const uint8_t zero[6];
 	static int last_rssi = 1000;
 	static long last_write;
@@ -317,12 +357,14 @@ static int already_running(const char *name)
 
 int main(int argc, char **argv)
 {
-	static uint8_t tx[SPIF_SIZE], rx[SPIF_SIZE], pkt[SPIF_MAX_PAYLOAD];
+	static uint8_t tx[SPIF_BIG_SIZE], rx[SPIF_BIG_SIZE], pkt[SPIF_MAX_PAYLOAD];
+	static uint8_t held[SPIF_MAX_PAYLOAD];	/* read from the TAP, did not fit */
+	int held_len = 0, xlen = SPIF_SIZE, big_bad = 0;
 	int bg = 0, c, tap, spi, more = 0;
 	uint16_t seq = 0;
 	long last_stat = 0, start_ms;
 
-	while ((c = getopt(argc, argv, "bvUd:g:i:s:")) != -1) {
+	while ((c = getopt(argc, argv, "bvUPSd:g:i:s:")) != -1) {
 		switch (c) {
 		case 'b': bg = 1; break;
 		case 'v': verbose = 1; break;
@@ -331,8 +373,10 @@ int main(int argc, char **argv)
 		case 'g': ready_gpio = atoi(optarg); break;
 		case 'i': ifname = optarg; break;
 		case 's': speed = strtoul(optarg, NULL, 0); break;
+		case 'P': force_poll = 1; break;
+		case 'S': force_small = 1; break;
 		default:
-			fprintf(stderr, "usage: xr871net [-b] [-v] [-U] [-d dev] [-g gpio] [-i if] [-s hz]\n");
+			fprintf(stderr, "usage: xr871net [-b] [-v] [-U] [-P] [-S] [-d dev] [-g gpio] [-i if] [-s hz]\n");
 			return 1;
 		}
 	}
@@ -363,7 +407,8 @@ int main(int argc, char **argv)
 	}
 	if (ready_open() < 0)
 		logk("ready gpio %d unavailable, transferring blind", ready_gpio);
-	logk("started: %s <-> %s, %u Hz, ready gpio %d", ifname, spi_dev, speed, ready_gpio);
+	logk("started: %s <-> %s, %u Hz, ready gpio %d (%s)", ifname, spi_dev, speed, ready_gpio,
+	     gpio_edge ? "edge" : "poll");
 
 	start_ms = now_ms();
 	while (!stop) {
@@ -382,15 +427,54 @@ int main(int argc, char **argv)
 			if (system(cmd) != 0) { /* best effort, test images only */ }
 		}
 
-		if (poll(&pf, 1, timeout) > 0 && (pf.revents & POLLIN)) {
+		/* big: promise the next transfer as SPIF_BIG_SIZE (spi_frame.h) */
+		int big = xr_varlen && !force_small && now_ms() >= big_off_until;
+		uint8_t fl = big ? SPIF_F_BIG : 0;
+
+		if (held_len) {
+			memcpy(pkt, held, held_len);
+			len = held_len;
+			held_len = 0;
+		} else if (poll(&pf, 1, timeout) > 0 && (pf.revents & POLLIN)) {
 			len = read(tap, pkt, sizeof(pkt));
 			if (len < 0)
 				len = 0;
 		}
-		if (len > 0)
-			spif_build(tx, SPIF_ETH, 0, seq++, pkt, len);
-		else
-			spif_build(tx, SPIF_IDLE, 0, seq++, NULL, 0);
+		if (len > 0 && xlen == SPIF_BIG_SIZE) {
+			/* this transfer is big: pack what else the TAP has */
+			uint8_t *pl = tx + SPIF_HDR;
+			int used = 0, k = 1;
+
+			spif_ethn_add(pl, &used, SPIF_BIG_MAX_PAYLOAD, pkt, len);
+			for (;;) {
+				struct pollfd q = { tap, POLLIN, 0 };
+				int m;
+
+				if (poll(&q, 1, 0) <= 0 || !(q.revents & POLLIN))
+					break;
+				m = read(tap, held, sizeof(held));
+				if (m <= 0)
+					break;
+				if (spif_ethn_add(pl, &used, SPIF_BIG_MAX_PAYLOAD, held, m) < 0) {
+					held_len = m;	/* next transfer */
+					break;
+				}
+				k++;
+			}
+			if (k == 1)
+				spif_build_n(tx, SPIF_BIG_SIZE, SPIF_ETH, fl, seq++, pkt, len);
+			else {
+				static uint8_t tmp[SPIF_BIG_MAX_PAYLOAD];
+
+				memcpy(tmp, pl, used);
+				spif_build_n(tx, SPIF_BIG_SIZE, SPIF_ETHN, fl, seq++, tmp, used);
+			}
+			n_tx += k - 1;
+		} else if (len > 0) {
+			spif_build_n(tx, xlen, SPIF_ETH, fl, seq++, pkt, len);
+		} else {
+			spif_build_n(tx, xlen, SPIF_IDLE, fl, seq++, NULL, 0);
+		}
 
 		if (wait_ready() < 0) {
 			if (n_notready == 0 || n_notready == 100)
@@ -399,7 +483,7 @@ int main(int argc, char **argv)
 			more = 0;
 			continue;	/* frame from the TAP is dropped, TCP retries */
 		}
-		if (xfer(spi, tx, rx) < 0) {
+		if (xfer(spi, tx, rx, xlen) < 0) {
 			logk("spi transfer failed: %s", strerror(errno));
 			usleep(100000);
 			continue;
@@ -411,23 +495,42 @@ int main(int argc, char **argv)
 			last_traffic = now_ms();
 		}
 
-		r = spif_parse(rx, SPIF_SIZE, &type, &flags);
+		r = spif_parse(rx, xlen, &type, &flags);
 		if (r < 0) {
 			if (n_bad == 0)
 				logk("first invalid frame from XR871: %02x %02x %02x %02x",
 				     rx[0], rx[1], rx[2], rx[3]);
 			n_bad++;
 			more = 0;
+			if (xlen == SPIF_BIG_SIZE && ++big_bad >= BIG_BAD_LIMIT) {
+				logk("%d bad frames in big transfers, small ones for %d s",
+				     big_bad, BIG_OFF_MS / 1000);
+				big_off_until = now_ms() + BIG_OFF_MS;
+				big_bad = 0;
+			}
 		} else {
+			big_bad = 0;
 			more = flags & SPIF_F_MORE;
 			if (type == SPIF_ETH && r > 0) {
 				if (write(tap, rx + SPIF_HDR, r) == r)
 					n_rx++;
 				last_traffic = now_ms();
+			} else if (type == SPIF_ETHN && r > 0) {
+				const uint8_t *e;
+				int pos = 0, k;
+
+				while ((k = spif_ethn_next(rx + SPIF_HDR, r, &pos, &e)) > 0)
+					if (write(tap, e, k) == k)
+						n_rx++;
+				if (k < 0)
+					n_bad++;
+				last_traffic = now_ms();
 			} else if (type == SPIF_IDLE && r >= SPIF_INFO_LEN) {
-				handle_info(rx + SPIF_HDR);
+				handle_info(rx + SPIF_HDR, r);
 			}
 		}
+		/* the frame just sent decides the size of the next transfer */
+		xlen = (fl & SPIF_F_BIG) ? SPIF_BIG_SIZE : SPIF_SIZE;
 
 		if (verbose && now_ms() - last_stat > 10000) {
 			last_stat = now_ms();

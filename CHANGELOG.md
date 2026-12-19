@@ -29,6 +29,8 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   kernel. The vendor mt7601sta driver does not build on 7.x, so there the
   in-tree mac80211 driver `mt7601u` (nl80211, firmware
   mediatek/mt7601u.bin) is built and loaded instead; 3.10 keeps mt7601sta.
+  The T10L JXH42 7.4 profile (noname_t10l_jxh42_mt7601_k7) has its MT7601U
+  Wi-Fi back.
 - open-tx-isp / kernel 7.x, T20: the V4L2 sensor bridge passed the ISP's
   gain register code to the mainline linear Q10 gain control, which clamped
   every request to 1x analogue gain; it now converts the code to Q10

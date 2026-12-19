@@ -1,0 +1,20 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ingenic-sdk: t10: sensor-common.h without enum v4l2_mbus_pixelcode
+
+The T10 branch of sensor-common.h declares the window setting with
+enum v4l2_mbus_pixelcode, which 7.x no longer has. Use an unsigned int,
+the type of the media bus codes on 7.x.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/external/ingenic-sdk/include/sensor-common.h
++++ b/external/ingenic-sdk/include/sensor-common.h
+@@ -91,7 +91,7 @@
+ 	int width;
+ 	int height;
+ 	int fps;
+-	enum v4l2_mbus_pixelcode mbus_code;
++	unsigned int mbus_code; /* 7.x has no enum v4l2_mbus_pixelcode */
+ 	enum v4l2_colorspace colorspace;
+ 	void *regs; /* Regs to tweak; the default fps is fast */
+ };

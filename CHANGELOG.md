@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- rootfs_script: a user overlay etc/hostname now only sets the rootfs /etc/hostname and /etc/hosts; os-release keeps
+  the generated ing-<model> name, so S04hostname treats the overlay name as custom and no longer appends -xxxx
+  (Lu-Fi/openimp#1571).
 - thingino-uboot: the pre-patch hook that cleared .applied_patches_list (from 86faf4c4a) is removed again, the same
   change as the closed upstream #1947: after an interrupted post-patch hook the tree is already patched, so a retry
   re-applies onto it. Recovery stays `make rebuild-uboot`. thingino-uboot.mk now equals upstream aperto.

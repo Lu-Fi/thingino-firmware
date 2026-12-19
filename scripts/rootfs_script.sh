@@ -14,15 +14,18 @@ BOOTLOADER=$(echo ${BR2_TARGET_UBOOT_BOARD_DEFCONFIG:-$BR2_TARGET_UBOOT_BOARDNAM
 IMAGE_ID=${CAMERA}
 IMAGE_NAME=$(sed -n 's/^# NAME: //p' "$BR2_EXTERNAL/${CAMERA_SUBDIR}/${CAMERA}/${CAMERA}_defconfig" 2>/dev/null | head -1)
 HOSTNAME=ing-$(echo $IMAGE_ID | awk -F '_' '{print $1 "-" $2}')
-# A user overlay may ship its own etc/hostname (later dirs win). Overlays are
-# applied before this script runs, so honour it instead of overwriting it.
+# A user overlay etc/hostname is seeded into the data partition and shadows
+# the rootfs file. Keep the rootfs copy and /etc/hosts in step with it (later
+# dirs win). os-release keeps the generated name: S04hostname compares to it.
+ETC_HOSTNAME=$HOSTNAME
 for d in ${THINGINO_USER_OVERLAY_DIRS:-}; do
 	if [ -s "$d/etc/hostname" ]; then
-		HOSTNAME=$(head -n1 "$d/etc/hostname" | tr -d '[:space:]')
+		h=$(head -n1 "$d/etc/hostname" | tr -d '[:space:]')
+		if [ -n "$h" ]; then ETC_HOSTNAME=$h; fi
 	fi
 done
-echo "$HOSTNAME" > ${TARGET_DIR}/etc/hostname
-sed -i "/^127.0.1.1/c127.0.1.1\t$HOSTNAME" ${TARGET_DIR}/etc/hosts
+echo "$ETC_HOSTNAME" > ${TARGET_DIR}/etc/hostname
+sed -i "/^127.0.1.1/c127.0.1.1\t$ETC_HOSTNAME" ${TARGET_DIR}/etc/hosts
 
 # NAND keeps the U-Boot env in the UBI "uboot-env" volume, so fw_printenv/setenv
 # must target that volume instead of a raw MTD offset (the NOR default).

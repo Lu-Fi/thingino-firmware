@@ -1,0 +1,9 @@
+#!/bin/sh
+# Filter: adds the fields of the old `motors -j` output (status, xpos, ypos,
+# xmax, ymax) to v2 status lines, so older web pages keep working.
+
+exec sed -E \
+	-e 's/^\{"status":"ok",?/{/' \
+	-e 's/"x":(-?[0-9]+),"y":(-?[0-9]+),"busy":true/&,"status":"1","xpos":"\1","ypos":"\2"/' \
+	-e 's/"x":(-?[0-9]+),"y":(-?[0-9]+),"busy":false/&,"status":"0","xpos":"\1","ypos":"\2"/' \
+	-e 's/"steps_pan":([0-9]+),"steps_tilt":([0-9]+)/&,"xmax":"\1","ymax":"\2"/'

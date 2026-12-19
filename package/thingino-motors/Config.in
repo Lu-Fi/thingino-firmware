@@ -17,17 +17,14 @@ config BR2_PACKAGE_THINGINO_MOTORS_WS
 	default y if BR2_PACKAGE_THINGINO_STREAMER_TIMPS
 	help
 	  Serve PTZ control over a WebSocket listener in motors-daemon
-	  (ws://<camera>:8089/ws), replacing one CGI round trip per move
-	  with a persistent connection. Costs ~25KB of text, -lpthread.
-	  Falls back to the CGI path if the socket can't be opened.
+	  (ws://<camera>:8089/ws) for the web UI's joystick: one
+	  persistent connection instead of a CGI round trip per move.
+	  The listener runs in the daemon's poll loop; joystick and
+	  held-button moves stop when the browser tab closes or the
+	  client goes quiet. Sets motors.ws_enabled in the defaults;
+	  without this option the daemon has no WebSocket code.
 
-	  Defaults on when timps is the streamer. Not selected outright:
-	  select would bypass this symbol's own depends chain, same
-	  failure class as WS_TLS below.
-
-	  Switches thingino-motors.mk's source to Lu-Fi's fork, where this
-	  unmerged feature lives - endorsed by the upstream maintainer as
-	  the way to gate it without forcing every build onto a fork.
+	  Defaults on when timps is the streamer (its web UI uses it).
 
 config BR2_PACKAGE_THINGINO_MOTORS_WS_TLS
 	bool "wss:// (TLS) on the WebSocket PTZ listener"

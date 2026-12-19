@@ -17,9 +17,10 @@ case "$port" in
 esac
 
 # ws_enabled defaults to true in the daemon, so only an explicit false counts.
-enabled=true
+# motors-daemon starts the listener only with motors.ws_enabled true.
+enabled=false
 case "$(jct "$CONFIG" get motors.ws_enabled 2>/dev/null)" in
-	false | 0 | no | off) enabled=false ;;
+	true | 1 | yes | on) enabled=true ;;
 esac
 
 tls=false

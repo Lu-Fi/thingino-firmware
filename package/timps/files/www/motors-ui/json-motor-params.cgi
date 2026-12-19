@@ -111,7 +111,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			;;
 	esac
 
-	[ "$changed" = 1 ] && motors -R >/dev/null 2>&1
+	[ "$changed" = 1 ] && motors reload >/dev/null 2>&1
 fi
 
 printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n'

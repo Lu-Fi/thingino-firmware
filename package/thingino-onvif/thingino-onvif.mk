@@ -33,6 +33,31 @@ define THINGINO_ONVIF_BUILD_CMDS
 		LDFLAGS="$(TARGET_LDFLAGS)" -C $(@D) $(MAKE_OPTS)
 endef
 
+# thingino-motors is v2 (subcommand CLI) on this branch: turn the template's
+# single-letter PTZ command lines into v2 ones, and SetPreset's reload call.
+ifeq ($(BR2_PACKAGE_THINGINO_MOTORS),y)
+define THINGINO_ONVIF_V2_MOTORS_SOURCE
+	sed -i 's|/bin/motors -R|/bin/motors reload|' $(@D)/src/ptz_service.c
+endef
+THINGINO_ONVIF_POST_PATCH_HOOKS += THINGINO_ONVIF_V2_MOTORS_SOURCE
+
+define THINGINO_ONVIF_V2_MOTORS_TEMPLATE
+	sed -i \
+		-e 's|"get_position": "/bin/motors -p"|"get_position": "/bin/motors position"|' \
+		-e 's|"is_moving": "/bin/motors -b"|"is_moving": "/bin/motors busy"|' \
+		-e 's|"goto_home_position": "/bin/motors -d b"|"goto_home_position": "/bin/motors home"|' \
+		-e 's|"jump_to_abs": "/bin/motors -d h -x %f -y %f"|"jump_to_abs": "/bin/motors goto %f %f"|' \
+		-e 's|"jump_to_rel": "/bin/motors -d g -x %f -y %f"|"jump_to_rel": "/bin/motors move %f %f"|' \
+		-e 's|"move_both": "/bin/motors -d h -x %f -y %f"|"move_both": "/bin/motors goto %f %f"|' \
+		-e 's|"move_stop": "/bin/motors -d s"|"move_stop": "/bin/motors stop"|' \
+		-e 's|"move_x": "/bin/motors -d h -x %f"|"move_x": "/bin/motors goto %f -"|' \
+		-e 's|"move_y": "/bin/motors -d h -y %f"|"move_y": "/bin/motors goto - %f"|' \
+		$(TARGET_DIR)/etc/onvif.json
+	! grep -q '/bin/motors -' $(TARGET_DIR)/etc/onvif.json
+endef
+THINGINO_ONVIF_POST_INSTALL_TARGET_HOOKS += THINGINO_ONVIF_V2_MOTORS_TEMPLATE
+endif
+
 define THINGINO_ONVIF_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/device_service_files
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/device_service_files \

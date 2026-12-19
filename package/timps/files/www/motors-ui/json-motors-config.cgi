@@ -248,7 +248,7 @@ handle_post() {
 		motors_set_value presets.0.y "$pos_0_y"
 	fi
 
-	motors -R >/dev/null 2>&1
+	motors reload >/dev/null 2>&1
 
 	respond_with_config
 }

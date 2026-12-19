@@ -26,20 +26,6 @@
     return value === "profiled" ? "profiled" : "legacy";
   }
 
-  function escapeHtml(value) {
-    return String(value).replace(
-      /[&<>"']/g,
-      (ch) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[ch],
-    );
-  }
-
   function normalizePreviewControlMode(value) {
     return value === "continuous" ? "continuous" : "step";
   }
@@ -389,8 +375,8 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { message } = await res.json();
       if (message) {
-        if ($("#pos_0_x")) $("#pos_0_x").value = message.xpos;
-        if ($("#pos_0_y")) $("#pos_0_y").value = message.ypos;
+        if ($("#pos_0_x")) $("#pos_0_x").value = message.x;
+        if ($("#pos_0_y")) $("#pos_0_y").value = message.y;
       }
       if ($("#homing")) $("#homing").checked = true;
       updateHomingInputs();

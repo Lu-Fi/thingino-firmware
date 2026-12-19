@@ -5,8 +5,8 @@
 # The callers in files/ use the v2 CLI.
 THINGINO_MOTORS_SITE_METHOD = git
 THINGINO_MOTORS_SITE = https://github.com/Lu-Fi/thingino-motors.git
-THINGINO_MOTORS_SITE_BRANCH = v2-websocket
-THINGINO_MOTORS_VERSION = 91907ef689c3a2ef176abad07f4ea6be7ec50898
+THINGINO_MOTORS_SITE_BRANCH = v2-websocket-v2
+THINGINO_MOTORS_VERSION = 469a486a3be193071823551a82452502455dd57a
 THINGINO_MOTORS_LICENSE = MIT
 
 THINGINO_MOTORS_DEPENDENCIES += thingino-jct
@@ -39,6 +39,14 @@ define THINGINO_MOTORS_INSTALL_WS_JSON_CMDS
 endef
 endif
 
+# timps keeps the picture flips in /etc/timps.conf and pushes no `view`
+ifeq ($(BR2_PACKAGE_THINGINO_STREAMER_TIMPS),y)
+define THINGINO_MOTORS_INSTALL_FLIP_JSON_CMDS
+	printf '{"motors":{"flip_from_config":true}}\n' > \
+		$(TARGET_DIR)/usr/share/thingino-defaults/31-motors-flip.json
+endef
+endif
+
 define THINGINO_MOTORS_BUILD_CMDS
 	$(MAKE) -C $(@D) $(THINGINO_MOTORS_MAKE_OPTS) motors motors-daemon
 endef
@@ -48,6 +56,7 @@ define THINGINO_MOTORS_INSTALL_JSON_CMDS
 	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/motors.json \
 		$(TARGET_DIR)/usr/share/thingino-defaults/30-motors.json
 	$(THINGINO_MOTORS_INSTALL_WS_JSON_CMDS)
+	$(THINGINO_MOTORS_INSTALL_FLIP_JSON_CMDS)
 endef
 
 ifeq ($(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),y)

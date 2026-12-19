@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- thingino-uboot: the pre-patch hook that cleared .applied_patches_list (from 86faf4c4a) is removed again, the same
+  change as the closed upstream #1947: after an interrupted post-patch hook the tree is already patched, so a retry
+  re-applies onto it. Recovery stays `make rebuild-uboot`. thingino-uboot.mk now equals upstream aperto.
 - aperto sync 2026-12-19: upstream aperto merged after our PRs went upstream (themactep #2641 #2642 #2645 #2646 #2647 #2648).
   The fork now takes the QC3 profile from configs/cameras-exp (upstream location; the configs/cameras copy is gone),
   upstream timps.mk/timps-motion (no send2train on aperto; the file only exists on ciao), the upstream battery webui

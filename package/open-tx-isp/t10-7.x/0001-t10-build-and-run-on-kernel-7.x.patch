@@ -1,0 +1,167 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] t10: build and run on kernel 7.x
+
+Builds the T10 module with the T20 7.x platform layer: the compat
+header, the platform devices and the V4L2 sensor bridge come in as thin
+T10 wrappers (as the rest of the T10 sources), CONFIG_SOC_T10 selects
+the T10 paths of the shared sources, and a T10 platform header carries
+the 3.10 T10 limits (no CSI device, no DS2 channel, 1280x1024 input).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ driver/t10/Kbuild                   | 11 ++++-
+ driver/t10/include/mach/tx_isp.h    | 75 +++++++++++++++++++++++++++++
+ driver/t10/tx_isp_t10_compat.c      |  2 +
+ driver/t10/tx_isp_t10_devices.c     |  2 +
+ driver/t10/tx_isp_t10_v4l2_sensor.c |  2 +
+ 5 files changed, 91 insertions(+), 1 deletion(-)
+ create mode 100644 driver/t10/include/mach/tx_isp.h
+ create mode 100644 driver/t10/tx_isp_t10_compat.c
+ create mode 100644 driver/t10/tx_isp_t10_devices.c
+ create mode 100644 driver/t10/tx_isp_t10_v4l2_sensor.c
+
+diff --git a/driver/t10/Kbuild b/driver/t10/Kbuild
+index e2ca415..04160c6 100644
+--- a/driver/t10/Kbuild
++++ b/driver/t10/Kbuild
+@@ -1,3 +1,7 @@
++# Mainline 7.x: the T20 7.x platform layer (compat header, platform devices,
++# V4L2 sensor bridge) built for the T10, with the T10 platform header first.
++ccflags-y += -DCONFIG_SOC_T10 -DCONFIG_KERNEL_4_4_94
++ccflags-y += -include $(src)/../t20/include/tx_isp_t20_compat.h
+ obj-m += tx-isp-t10.o
+ tx-isp-t10-objs := \
+ 	sdk/tx-isp-vic.o \
+@@ -28,6 +32,9 @@ tx-isp-t10-objs := \
+ 	sdk/sensor-drv.o \
+ 	tx_isp_t10_sinfo.o \
+ 	tx_isp_t10_math.o \
++	tx_isp_t10_compat.o \
++	tx_isp_t10_devices.o \
++	tx_isp_t10_v4l2_sensor.o \
+ 	tx_isp_t10_firmware.o
+ 
+ ccflags-y += -DREGTRACE_KERNEL_TREE_BUILD
+@@ -57,6 +64,8 @@ endif
+ ccflags-y += -fmacro-prefix-map=$(abspath $(src)/../..)/=
+ ccflags-y += -DTX_ISP_T10
+ ccflags-y += -DCONFIG_ISP_MODULE_USE_MMAP
++ccflags-y += -I$(src)/include
++ccflags-y += -I$(src)/../t20/include
+ ccflags-y += -I$(src)/../include
+ ccflags-y += -I$(src)/../t20/sdk/source/apical-isp
+ ccflags-y += -I$(src)/../../external/ingenic-sdk/include
+@@ -72,7 +81,7 @@ ccflags-y += -I$(src)/../../external/ingenic-sdk/3.10.14/sensor-src/include
+ ifeq ($(TX_ISP_FW_O0),1)
+ CFLAGS_tx_isp_t10_firmware.o += -O0 -fno-tree-dce -fno-ipa-pure-const -fno-ipa-reference
+ endif
+-ccflags-y += -std=gnu99 -fpermissive -w
++ccflags-y += -w
+ ccflags-y += -Wno-error=strict-prototypes
+ ccflags-y += -Wno-error=implicit-function-declaration
+ ccflags-y += -Wno-error=implicit-int
+diff --git a/driver/t10/include/mach/tx_isp.h b/driver/t10/include/mach/tx_isp.h
+new file mode 100644
+index 0000000..402d09f
+--- /dev/null
++++ b/driver/t10/include/mach/tx_isp.h
+@@ -0,0 +1,75 @@
++#ifndef __TX_ISP_H__
++#define __TX_ISP_H__
++
++#include <linux/videodev2.h>
++#include <linux/v4l2-mediabus.h>
++#define TX_SENSOR_MAX_REGULATOR_NUM 3
++#define DUMMY_CLOCK_RATE 0x0000ffff
++
++/* T10 limits, as in the 3.10 T10 platform header (soc-t10 mach/tx_isp.h) */
++#define TX_ISP_EXIST_CSI_DEVICE		0
++#define TX_ISP_EXIST_DS2_CHANNEL	0
++
++#define TX_ISP_INPUT_PORT_MAX_WIDTH	1280
++#define TX_ISP_INPUT_PORT_MAX_HEIGHT	1024
++#define TX_ISP_FR_CHANNEL_MAX_WIDTH	1280
++#define TX_ISP_FR_CHANNEL_MAX_HEIGHT	1024
++#define TX_ISP_DS1_CHANNEL_MAX_WIDTH	640
++#define TX_ISP_DS1_CHANNEL_MAX_HEIGHT	480
++
++/*
++* The subdevices's group IDs.
++*/
++
++enum tx_isp_subdev_group_index {
++	TX_ISP_CORE_GRP_IDX,
++	TX_ISP_VIC_GRP_IDX,
++	TX_ISP_CSI_GRP_IDX,
++	TX_ISP_VIDEO_IN_GRP_IDX,
++	TX_ISP_MAX_GRP_IDX,
++};
++
++/*
++* the names of subdev are defined here.
++*/
++#define TX_ISP_CSI_NAME "tx-isp-csi"
++#define TX_ISP_VIC_NAME "tx-isp-vic"
++#define TX_ISP_CORE_NAME "tx-isp-core"
++
++/*
++* the return values are defined here.
++*/
++#define ISP_SUCCESS 0
++#define ISP_ERROR   0xfe
++
++/*
++@ name: the clock's name
++@ rate: the rate of the clock.
++@ flags:
++*/
++struct tx_isp_subdev_clk_info{
++	const char *name;
++	unsigned long rate;
++};
++/*
++@ name : sensor's name
++@ rst_gpio: the number of gpio that reset sensor; the invalid value is -1.
++@ pwdn_gpio: the number of gpio that power down sensor; the invalid value is -1.
++@ mclk_gpio : the name of sensor's mclk
++@ regulator_name : the name of sensor's power
++*/
++struct tx_isp_sensor_board_info{
++	const char *name;
++	unsigned int reset_gpio;
++	unsigned int pwdn_gpio;
++	const char *mclk_name;
++	const char *regulator_name[TX_SENSOR_MAX_REGULATOR_NUM];
++};
++
++struct tx_isp_subdev_platform_data {
++	unsigned int grp_id;
++	struct tx_isp_subdev_clk_info *clks;
++	unsigned int clk_num;
++};
++
++#endif /*__TX_ISP_H__*/
+diff --git a/driver/t10/tx_isp_t10_compat.c b/driver/t10/tx_isp_t10_compat.c
+new file mode 100644
+index 0000000..db132ae
+--- /dev/null
++++ b/driver/t10/tx_isp_t10_compat.c
+@@ -0,0 +1,2 @@
++/* The T10 runs the T20 7.x platform layer. */
++#include "../t20/tx_isp_t20_compat.c"
+diff --git a/driver/t10/tx_isp_t10_devices.c b/driver/t10/tx_isp_t10_devices.c
+new file mode 100644
+index 0000000..0086458
+--- /dev/null
++++ b/driver/t10/tx_isp_t10_devices.c
+@@ -0,0 +1,2 @@
++/* The T10 runs the T20 7.x platform layer. */
++#include "../t20/tx_isp_t20_devices.c"
+diff --git a/driver/t10/tx_isp_t10_v4l2_sensor.c b/driver/t10/tx_isp_t10_v4l2_sensor.c
+new file mode 100644
+index 0000000..0ceb185
+--- /dev/null
++++ b/driver/t10/tx_isp_t10_v4l2_sensor.c
+@@ -0,0 +1,2 @@
++/* The T10 runs the T20 7.x platform layer. */
++#include "../t20/tx_isp_t20_v4l2_sensor.c"

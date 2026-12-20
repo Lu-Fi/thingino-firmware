@@ -125,10 +125,11 @@ WIFI_IS_ATBM6461_FLAG    := $(if $(filter BR2_PACKAGE_WIFI_ATBM6461,$(WIFI_DRIVE
 
 # The mt7601sta vendor driver cannot bring up an AP with key_mgmt=NONE
 # (open); it requires a PSK. Give the portal AP a well-known PSK on those
-# cameras so the captive portal stays reachable.
+# cameras so the captive portal stays reachable. The in-tree mt7601u
+# driver (kernel 7.x) gets the same portal so MT7601U boards behave alike.
 WIFI_PORTAL_KEY_MGMT := NONE
 WIFI_PORTAL_PSK_LINE :=
-ifeq ($(WLAN_MODULE_NAME),mt7601sta)
+ifneq ($(filter mt7601sta mt7601u,$(WLAN_MODULE_NAME)),)
 WIFI_PORTAL_KEY_MGMT := WPA-PSK
 WIFI_PORTAL_PSK_LINE := psk="thingino"
 endif

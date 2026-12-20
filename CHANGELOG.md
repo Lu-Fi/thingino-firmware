@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- mt7601u (kernel 7.4): AP mode for the in-tree driver, so the setup
+  portal (wpa_supplicant mode=2) works on 7.x MT7601U boards as it does
+  with the 3.10 vendor driver. One hardware beacon (TXWI and BSS sync
+  like the vendor), refreshed every beacon interval with changed-word
+  USB writes; AP group keys in software. The portal on mt7601u uses the
+  same WPA-PSK as mt7601sta. Lu-Fi/openimp#1609.
 - noname_t10l_jxh42_mt7601_k7: a profile timps.conf sets video0 to the
   JXH42's 1280x720. With timps' 1920x1080 default the main channel failed
   EnableChn on the 7.4 image (`/ch0` answered 503, only the sub stream ran).

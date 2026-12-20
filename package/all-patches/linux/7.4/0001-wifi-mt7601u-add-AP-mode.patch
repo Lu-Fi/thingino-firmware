@@ -1,0 +1,254 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] wifi: mt7601u: add AP mode
+
+The in-tree driver registers STA only, so wpa_supplicant mode=2 (the
+thingino setup portal) cannot start an AP on kernel 7.x, while the
+vendor driver (mt7601sta, CONFIG_AP_SUPPORT) can on 3.10.
+
+Add NL80211_IFTYPE_AP with one hardware beacon in slot 0 (0xc000):
+- beacon TXWI like the vendor (CCK 1M, timestamp + sequence by HW,
+  no ACK, WCID 0xff);
+- BEACON_TIME_CFG like vendor AsicEnableBssSync for AP (interval in
+  1/16 TU, TSF sync mode 3, TSF ticking, TBTT, beacon generation);
+- a delayed work refreshes the beacon (TIM/DTIM) every beacon interval
+  and writes only the changed words over USB;
+- AP group keys stay in software (as mt76x02 USB does); pairwise keys
+  use the existing WCID key path.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff -urN a/drivers/net/wireless/mediatek/mt7601u/init.c b/drivers/net/wireless/mediatek/mt7601u/init.c
+--- a/drivers/net/wireless/mediatek/mt7601u/init.c
++++ b/drivers/net/wireless/mediatek/mt7601u/init.c
+@@ -607,7 +607,8 @@
+ 	SET_IEEE80211_PERM_ADDR(hw, dev->macaddr);
+ 
+ 	wiphy->features |= NL80211_FEATURE_ACTIVE_MONITOR;
+-	wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION);
++	wiphy->interface_modes = BIT(NL80211_IFTYPE_STATION) |
++				 BIT(NL80211_IFTYPE_AP);
+ 	wiphy->flags |= WIPHY_FLAG_SUPPORTS_TDLS;
+ 
+ 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_CQM_RSSI_LIST);
+@@ -617,6 +618,7 @@
+ 		return ret;
+ 
+ 	INIT_DELAYED_WORK(&dev->mac_work, mt7601u_mac_work);
++	INIT_DELAYED_WORK(&dev->ap_bcn_work, mt7601u_ap_bcn_work);
+ 	INIT_DELAYED_WORK(&dev->stat_work, mt7601u_tx_stat);
+ 
+ 	ret = ieee80211_register_hw(hw);
+diff -urN a/drivers/net/wireless/mediatek/mt7601u/mac.c b/drivers/net/wireless/mediatek/mt7601u/mac.c
+--- a/drivers/net/wireless/mediatek/mt7601u/mac.c
++++ b/drivers/net/wireless/mediatek/mt7601u/mac.c
+@@ -284,6 +284,119 @@
+ 		MT_BEACON_TIME_CFG_TBTT_EN;
+ }
+ 
++static void mt7601u_ap_bcn_wr(struct mt7601u_dev *dev, int from, int to)
++{
++	u32 val[16];
++	int i, n;
++
++	while (from < to) {
++		n = min_t(int, to - from, ARRAY_SIZE(val));
++		for (i = 0; i < n; i++)
++			val[i] = get_unaligned_le32(dev->ap_bcn_new +
++						    (from + i) * 4);
++		mt7601u_burst_write_regs(dev, MT_BEACON_BASE + from * 4,
++					 val, n);
++		from += n;
++	}
++}
++
++/* TXWI + beacon into slot 0; only changed words go over USB (as the
++ * vendor driver does). Caller holds dev->mutex.
++ */
++static void mt7601u_ap_bcn_update(struct mt7601u_dev *dev)
++{
++	u8 *new = dev->ap_bcn_new, *old = dev->ap_bcn_buf;
++	struct mt76_txwi *txwi = (struct mt76_txwi *)new;
++	bool full = !dev->ap_bcn_len;
++	struct sk_buff *skb;
++	int i, len, nw, from = -1;
++
++	skb = ieee80211_beacon_get(dev->hw, dev->ap_bcn_vif, 0);
++	if (!skb)
++		return;
++
++	len = sizeof(*txwi) + skb->len;
++	if (len > MT_AP_BCN_SLOT) {
++		dev_warn_once(dev->dev, "Warning: beacon too long: %d\n", len);
++		dev_kfree_skb(skb);
++		return;
++	}
++
++	/* CCK 1M (rate_ctl 0), HW timestamp + seq, no ACK, no WCID */
++	memset(new, 0, MT_AP_BCN_SLOT);
++	txwi->flags = cpu_to_le16(MT_TXWI_FLAGS_TS);
++	txwi->ack_ctl = MT_TXWI_ACK_CTL_NSEQ;
++	txwi->wcid = 0xff;
++	txwi->len_ctl = cpu_to_le16(skb->len);
++	memcpy(new + sizeof(*txwi), skb->data, skb->len);
++	dev_kfree_skb(skb);
++
++	nw = DIV_ROUND_UP(max_t(int, len, dev->ap_bcn_len), 4);
++	for (i = 0; i <= nw; i++) {
++		bool diff = i < nw &&
++			    (full || memcmp(new + i * 4, old + i * 4, 4));
++
++		if (diff && from < 0)
++			from = i;
++		if (!diff && from >= 0) {
++			mt7601u_ap_bcn_wr(dev, from, i);
++			from = -1;
++		}
++	}
++
++	memcpy(old, new, nw * 4);
++	dev->ap_bcn_len = len;
++}
++
++void mt7601u_ap_bcn_work(struct work_struct *work)
++{
++	struct mt7601u_dev *dev = container_of(work, struct mt7601u_dev,
++					       ap_bcn_work.work);
++
++	mutex_lock(&dev->mutex);
++	if (dev->ap_bcn_vif) {
++		mt7601u_ap_bcn_update(dev);
++		ieee80211_queue_delayed_work(dev->hw, &dev->ap_bcn_work,
++				usecs_to_jiffies(dev->ap_bcn_int * 1024));
++	}
++	mutex_unlock(&dev->mutex);
++}
++
++/* AP TSF/TBTT/beacon generation like vendor AsicEnableBssSync. */
++void mt7601u_ap_bcn_enable(struct mt7601u_dev *dev, struct ieee80211_vif *vif,
++			   struct ieee80211_bss_conf *info)
++{
++	u32 val;
++
++	dev->ap_bcn_vif = vif;
++	dev->ap_bcn_int = info->beacon_int ?: 100;
++	dev->ap_bcn_len = 0;
++
++	mt7601u_addr_wr(dev, MT_MAC_BSSID_DW0, vif->addr);
++	mt7601u_ap_bcn_update(dev);
++
++	val = mt7601u_rr(dev, MT_BEACON_TIME_CFG);
++	val &= ~(MT_BEACON_TIME_CFG_INTVAL | MT_BEACON_TIME_CFG_SYNC_MODE);
++	val |= FIELD_PREP(MT_BEACON_TIME_CFG_INTVAL, dev->ap_bcn_int << 4) |
++	       FIELD_PREP(MT_BEACON_TIME_CFG_SYNC_MODE, 3) |
++	       MT_BEACON_TIME_CFG_TIMER_EN |
++	       MT_BEACON_TIME_CFG_TBTT_EN |
++	       MT_BEACON_TIME_CFG_BEACON_TX;
++	mt7601u_wr(dev, MT_BEACON_TIME_CFG, val);
++
++	ieee80211_queue_delayed_work(dev->hw, &dev->ap_bcn_work,
++				     usecs_to_jiffies(dev->ap_bcn_int * 1024));
++}
++
++void mt7601u_ap_bcn_disable(struct mt7601u_dev *dev)
++{
++	dev->ap_bcn_vif = NULL;
++	dev->ap_bcn_len = 0;
++	mt76_clear(dev, MT_BEACON_TIME_CFG, MT_BEACON_TIME_CFG_TIMER_EN |
++		   MT_BEACON_TIME_CFG_SYNC_MODE | MT_BEACON_TIME_CFG_TBTT_EN |
++		   MT_BEACON_TIME_CFG_BEACON_TX);
++}
++
+ static void mt7601u_check_mac_err(struct mt7601u_dev *dev)
+ {
+ 	u32 val = mt7601u_rr(dev, 0x10f4);
+diff -urN a/drivers/net/wireless/mediatek/mt7601u/main.c b/drivers/net/wireless/mediatek/mt7601u/main.c
+--- a/drivers/net/wireless/mediatek/mt7601u/main.c
++++ b/drivers/net/wireless/mediatek/mt7601u/main.c
+@@ -32,6 +32,9 @@
+ {
+ 	struct mt7601u_dev *dev = hw->priv;
+ 
++	/* takes dev->mutex itself */
++	cancel_delayed_work_sync(&dev->ap_bcn_work);
++
+ 	mutex_lock(&dev->mutex);
+ 
+ 	cancel_delayed_work_sync(&dev->cal_work);
+@@ -75,6 +78,12 @@
+ 	struct mt76_vif *mvif = (struct mt76_vif *) vif->drv_priv;
+ 	unsigned int wcid = mvif->group_wcid.idx;
+ 
++	mutex_lock(&dev->mutex);
++	if (dev->ap_bcn_vif == vif)
++		mt7601u_ap_bcn_disable(dev);
++	mutex_unlock(&dev->mutex);
++	cancel_delayed_work_sync(&dev->ap_bcn_work);
++
+ 	dev->wcid_mask[wcid / BITS_PER_LONG] &= ~BIT(wcid % BITS_PER_LONG);
+ }
+ 
+@@ -180,6 +189,15 @@
+ 	if (changed & BSS_CHANGED_ASSOC)
+ 		mt7601u_phy_recalibrate_after_assoc(dev);
+ 
++	if (vif->type == NL80211_IFTYPE_AP &&
++	    (changed & (BSS_CHANGED_BEACON_ENABLED | BSS_CHANGED_BEACON |
++			BSS_CHANGED_BEACON_INT))) {
++		if (info->enable_beacon)
++			mt7601u_ap_bcn_enable(dev, vif, info);
++		else if (dev->ap_bcn_vif == vif)
++			mt7601u_ap_bcn_disable(dev);
++	}
++
+ 	mutex_unlock(&dev->mutex);
+ }
+ 
+@@ -311,6 +329,11 @@
+ 		return -EOPNOTSUPP;
+ 	}
+ 
++	/* AP group keys in software, like mt76x02 USB */
++	if (vif->type == NL80211_IFTYPE_AP &&
++	    !(key->flags & IEEE80211_KEY_FLAG_PAIRWISE))
++		return -EOPNOTSUPP;
++
+ 	if (cmd == SET_KEY) {
+ 		key->hw_key_idx = wcid->idx;
+ 		wcid->hw_key_idx = idx;
+diff -urN a/drivers/net/wireless/mediatek/mt7601u/mt7601u.h b/drivers/net/wireless/mediatek/mt7601u/mt7601u.h
+--- a/drivers/net/wireless/mediatek/mt7601u/mt7601u.h
++++ b/drivers/net/wireless/mediatek/mt7601u/mt7601u.h
+@@ -104,6 +104,7 @@
+  */
+ #define N_WCIDS		128
+ #define GROUP_WCID(idx)	(N_WCIDS - 2 - idx)
++#define MT_AP_BCN_SLOT	512
+ 
+ struct mt7601u_eeprom_params;
+ 
+@@ -167,6 +168,14 @@
+ 	struct delayed_work cal_work;
+ 	struct delayed_work mac_work;
+ 
++	/* AP beacon: slot 0, refreshed every beacon interval */
++	struct delayed_work ap_bcn_work;
++	struct ieee80211_vif *ap_bcn_vif;
++	u16 ap_bcn_int;
++	u16 ap_bcn_len;
++	u8 ap_bcn_buf[MT_AP_BCN_SLOT];
++	u8 ap_bcn_new[MT_AP_BCN_SLOT];
++
+ 	struct workqueue_struct *stat_wq;
+ 	struct delayed_work stat_work;
+ 
+@@ -360,6 +369,10 @@
+ 				int ht_mode);
+ void mt7601u_mac_set_short_preamble(struct mt7601u_dev *dev, bool short_preamb);
+ void mt7601u_mac_config_tsf(struct mt7601u_dev *dev, bool enable, int interval);
++void mt7601u_ap_bcn_work(struct work_struct *work);
++void mt7601u_ap_bcn_enable(struct mt7601u_dev *dev, struct ieee80211_vif *vif,
++			   struct ieee80211_bss_conf *info);
++void mt7601u_ap_bcn_disable(struct mt7601u_dev *dev);
+ void
+ mt7601u_mac_wcid_setup(struct mt7601u_dev *dev, u8 idx, u8 vif_idx, u8 *mac);
+ void mt7601u_mac_set_ampdu_factor(struct mt7601u_dev *dev);

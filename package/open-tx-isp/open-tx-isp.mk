@@ -42,11 +42,6 @@ define OPEN_TX_ISP_T20_7X_SDK_TREE
 	ln -sfn $(INGENIC_SDK_DIR)/7.x $(@D)/external/ingenic-sdk/7.x
 endef
 OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_T20_7X_SDK_TREE
-# 30-sensor loads the sensor's V4L2 driver only: the ISP is its shim
-define OPEN_TX_ISP_T20_7X_SENSOR_MODULE
-	printf '%s\n' '$(SENSOR_1_MODEL)' > $(TARGET_DIR)/etc/modules.d/30-sensor
-endef
-TARGET_FINALIZE_HOOKS += OPEN_TX_ISP_T20_7X_SENSOR_MODULE
 else ifeq ($(KERNEL_VERSION_7),y)
 # Mainline 7.x: the SDK's 7.x sensor modules are built for its firmware
 # adapter, so the sensor is built here, against this driver, from the SDK's

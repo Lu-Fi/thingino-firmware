@@ -431,6 +431,18 @@ stop() {
 	echo -c 15 "Stopping wireless interface"
 
 	ifdown $IFACE
+
+	# 7.x USB radio: let its driver stop it before a warm reset, a
+	# running radio can come back half-initialised (mt7601u).
+	WIFI_BUS=@WIFI_MODULE_IS_HOST_ENUMERATED@
+	if [ "$WIFI_BUS" = "1" ]; then
+		case "$(uname -r)" in
+			7.*)
+				ip link set dev "$IFACE" down 2>/dev/null
+				rmmod "$WLAN_MODULE_NAME" 2>/dev/null && echo "Unloaded $WLAN_MODULE_NAME"
+				;;
+		esac
+	fi
 	# play /usr/share/sounds/wifidisconnected.opus
 }
 

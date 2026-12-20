@@ -90,6 +90,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -169,6 +170,64 @@ static void run_hook(const char *hook, const char *arg)
 	}
 	if (p > 0)
 		waitpid(p, NULL, 0);
+}
+
+/*
+ * PIR power-on after a night standby: white light on at once, long before
+ * the pir hook can run (it needs the full userland). Same registers as
+ * wlight: TCU4 PWM, 30 us period, light on while PC25 is low, PC25 in
+ * function 0. The standby hook writes "night <percent>" to LASTMODE_FILE
+ * (fastcfg keeps it); the pir hook takes over the timer later.
+ */
+#define LASTMODE_FILE	"/etc/xr871-last-mode"
+#define EARLY_LIGHT	"/run/xr871-light-early"
+static void logk(const char *fmt, ...);
+static void early_white_light(void)
+{
+	volatile uint32_t *t, *g;
+	char buf[32];
+	int fd, n, pct = 80;
+	const uint32_t pc25 = 1u << 25;
+
+	fd = open(LASTMODE_FILE, O_RDONLY);
+	if (fd < 0)
+		return;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n < 5 || strncmp(buf, "night", 5) != 0)
+		return;
+	buf[n] = 0;
+	if (sscanf(buf + 5, "%d", &pct) != 1 || pct < 1 || pct > 99)
+		pct = 80;
+	fd = open("/dev/mem", O_RDWR | O_SYNC);
+	if (fd < 0)
+		return;
+	t = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x10002000);
+	g = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x10012000);
+	close(fd);
+	if (t == MAP_FAILED || g == MAP_FAILED) {
+		if (t != MAP_FAILED)
+			munmap((void *)t, 0x1000);
+		if (g != MAP_FAILED)
+			munmap((void *)g, 0x1000);
+		return;
+	}
+	t[0x18 / 4] = 0x10;			/* TECR: stop ch4 */
+	t[0x34 / 4] = 0x10 | 0x10 << 16;	/* TMSR: mask ch4 irqs */
+	t[0x8c / 4] = 0x4;			/* TCSR4: EXT clock, pwm off */
+	t[0x80 / 4] = 720;			/* TDFR4: 30 us */
+	t[0x84 / 4] = 720 * pct / 100;		/* TDHR4 */
+	t[0x88 / 4] = 0;			/* TCNT4 */
+	t[0x8c / 4] = 0x84;			/* TCSR4: + PWM_EN */
+	t[0x14 / 4] = 0x10;			/* TESR: start ch4 */
+	g[0x18 / 4] = pc25;			/* PC25 -> function 0 (PWM4) */
+	g[0x28 / 4] = pc25;
+	g[0x38 / 4] = pc25;
+	g[0x48 / 4] = pc25;
+	munmap((void *)t, 0x1000);
+	munmap((void *)g, 0x1000);
+	write_str(EARLY_LIGHT, "1\n");
+	logk("PIR wake after a night standby: white light on (%d %%)", pct);
 }
 
 /* PIR: remember the time (seconds since boot, for the standby policy) and
@@ -409,8 +468,10 @@ static void handle_frame(const uint8_t *b, int len)
 			logk("wake source 0x%08x", (unsigned)wake_reason);
 			/* started from the fast boot initramfs the hook is not
 			 * there yet (S00fastroot binds /usr later): run it then */
-			if (wake_reason == 0x101)
+			if (wake_reason == 0x101) {
 				pir_wake_pending = 1;
+				early_white_light();
+			}
 		}
 		send_version();
 		break;

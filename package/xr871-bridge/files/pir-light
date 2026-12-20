@@ -22,7 +22,7 @@ up() { cut -d. -f1 /proc/uptime; }
 
 # night when the T30 went to standby (standby hook, kept by fastcfg)
 LASTMODE=/etc/xr871-last-mode
-was_night() { [ "$(cat "$LASTMODE" 2>/dev/null)" = "night" ]; }
+was_night() { [ "$(cut -d' ' -f1 "$LASTMODE" 2>/dev/null)" = "night" ]; }
 
 # a power-on by the PIR comes before the overlay and the ISP are up; after a
 # night standby the light goes on at once, without waiting for the ISP

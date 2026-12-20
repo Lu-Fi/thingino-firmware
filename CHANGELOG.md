@@ -340,6 +340,16 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel: review follow-up to the Helix hung-job fix (linux 4.4.94
+  soc/t41 patch 0006, Lu-Fi/openimp#1278, #1320). Stop ack bound 200 ms (was
+  20 ms; vendor about 655 ms), longest ack in `helix.stop_ack_max_us`;
+  a new job clears the old length/status, so a stale length is never
+  reported as output; clocks are prepared at probe, so open/release no
+  longer sleep under spinlocks, and the IVDC window is mapped once.
+  Documented: the IVDC block reset (no stop ack after the VPU1 release)
+  resets the whole IVDC, so a concurrent IVDC-direct H.264/H.265 stream
+  needs a restart. The -ERESTARTSYS restart loops on t32/t23 (4.4.94),
+  3.10.14 and 5.15.170 are not changed here (no device test there).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

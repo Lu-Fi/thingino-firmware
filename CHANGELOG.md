@@ -14,6 +14,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   leaving the camera alive without network. S36wireless stop now unloads the
   driver of a USB radio on 7.x, and sysupgrade stage 2 de-authorises the USB
   dongle before its reboot. Lu-Fi/openimp#1608 (device proof pending).
+- noname_t10l_jxh42_mt7601_k7: a profile timps.conf sets video0 to the
+  JXH42's 1280x720. With timps' 1920x1080 default the main channel failed
+  EnableChn on the 7.4 image (`/ch0` answered 503, only the sub stream ran).
+  Lu-Fi/openimp#1606.
 - S03mac (Ingenic): a Wi-Fi-only board has no eth.mac, so S03mac ran on
   its first boot and replaced a wlan.mac from the user json layer with the
   serial-derived address (wlan0 came up on another MAC and got another DHCP

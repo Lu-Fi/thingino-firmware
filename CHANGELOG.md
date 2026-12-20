@@ -21,9 +21,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 - open-tx-isp / kernel 7.x: the open camera stack (open-tx-isp + OpenIMP)
   now builds for the T10 on the mainline 7.4 kernel, on top of the T20 port:
   the T10 module builds the T20 sources with the T20 7.x platform layer
-  (t10-7.x/), the bridge knows the JXH42 and the T10 DT nodes, and a new
-  mainline V4L2 driver for the SOI JXH42 (kernel patch 7.4/t10/0001, sensor
-  on I2C0 in thingino-t10-jxh42.dts) supplies the sensor.
+  (t10-7.x/), the bridge knows the JXH42 and the T10 DT nodes, and the
+  kernel tree's V4L2 jxh42 driver supplies the sensor (kernel patch
+  7.4/t10/0001 adds only thingino-t10-jxh42.dts, sensor on I2C0).
 
 - wifi-mt7601u / kernel 7.x: MT7601U boards get Wi-Fi again on the mainline
   kernel. The vendor mt7601sta driver does not build on 7.x, so there the

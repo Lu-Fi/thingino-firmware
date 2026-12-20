@@ -1,0 +1,55 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] MIPS: ingenic: add the thingino T10 JXH42 device tree
+
+thingino-t10-jxh42.dts describes the SOI JXH42 (1280x720 RAW10 DVP) on
+I2C0 with the vendor reset pin PA18, for the in-tree V4L2 jxh42 driver
+and, through the tx-isp bridge, for the open camera stack. The kernel
+tree already carries the jxh42 driver, so only the device tree is added.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/Makefile
++++ b/arch/mips/boot/dts/ingenic/Makefile
+@@ -9,6 +9,7 @@
+ dtb-$(CONFIG_MACH_A1)		+= a1n-asoc.dtb
+ dtb-$(CONFIG_MACH_T10)		+= thingino-t10.dtb
+ dtb-$(CONFIG_MACH_T10)		+= thingino-t10-ov9712.dtb
++dtb-$(CONFIG_MACH_T10)		+= thingino-t10-jxh42.dtb
+ dtb-$(CONFIG_MACH_T10)		+= t10-green-asoc.dtb
+ dtb-$(CONFIG_MACH_T20)		+= thingino-t20.dtb
+ dtb-$(CONFIG_MACH_T20)		+= thingino-t20-jxf23.dtb
+--- /dev/null
++++ b/arch/mips/boot/dts/ingenic/thingino-t10-jxh42.dts
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * thingino T10L with the JXH42 on I2C0 described, for the V4L2 sensor
++ * driver (and, through the tx-isp bridge, for the open camera stack)
++ */
++#include "thingino-t10.dts"
++
++&i2c0 {
++	jxh42: camera@30 {
++		compatible = "soi,jxh42";
++		reg = <0x30>;
++
++		clocks = <&cgu T20_CLK_CIM>;
++		assigned-clocks = <&cgu T20_CLK_CIM>;
++		assigned-clock-rates = <24000000>;
++
++		/* the MCLK and DVP pads are muxed by the ISP node's pinctrl */
++
++		/* PA18, the vendor driver's reset_gpio default */
++		reset-gpios = <&gpa 18 GPIO_ACTIVE_LOW>;
++
++		port {
++			jxh42_out: endpoint {
++				bus-type = <5>;
++				bus-width = <10>;
++				hsync-active = <1>;
++				vsync-active = <1>;
++				pclk-sample = <1>;
++			};
++		};
++	};
++};

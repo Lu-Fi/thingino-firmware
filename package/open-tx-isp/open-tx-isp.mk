@@ -7,12 +7,9 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
-# is on the next branch only; the T20 7.x port is newer than the T31 7.x pin
-# and its patches below.
-ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
-OPEN_TX_ISP_VERSION = ce97d08d46ecef8186fa533dd8bf09efee4d6d06
-else ifeq ($(KERNEL_VERSION_7),y)
-OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
+# is on the next branch only: one next commit for every 7.x SoC.
+ifeq ($(KERNEL_VERSION_7),y)
+OPEN_TX_ISP_VERSION = 79a8fc82dcb9c0a6f803d6c2d4c1f4affe3e990c
 else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
 endif

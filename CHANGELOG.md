@@ -14,6 +14,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   leaving the camera alive without network. S36wireless stop now unloads the
   driver of a USB radio on 7.x, and sysupgrade stage 2 de-authorises the USB
   dongle before its reboot. Lu-Fi/openimp#1608 (device proof pending).
+- mt7601u (kernel 7.4): AP mode for the in-tree driver, so the setup
+  portal (wpa_supplicant mode=2) works on 7.x MT7601U boards as it does
+  with the 3.10 vendor driver. One hardware beacon (TXWI and BSS sync
+  like the vendor), refreshed every beacon interval with changed-word
+  USB writes; AP group keys in software. The portal on mt7601u uses the
+  same WPA-PSK as mt7601sta. Lu-Fi/openimp#1609.
 - S03mac (Ingenic): a Wi-Fi-only board has no eth.mac, so S03mac ran on
   its first boot and replaced a wlan.mac from the user json layer with the
   serial-derived address (wlan0 came up on another MAC and got another DHCP

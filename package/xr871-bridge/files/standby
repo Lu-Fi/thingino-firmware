@@ -71,6 +71,10 @@ m=$(cat "$MOTION" 2>/dev/null | tr -dc 0-9)
 if [ $((now - last)) -ge $((idle * 60)) ]; then
 	logger -t xr871-standby "idle for ${idle} min, T30 goes to standby"
 	rm -f "$LAST"
+	# day/night for the PIR light after the next power-on (fastcfg keeps it)
+	m=$(cat /run/thingino/daynight_mode 2>/dev/null)
+	[ -n "$m" ] && [ "$m" != "$(cat /etc/xr871-last-mode 2>/dev/null)" ] &&
+		echo "$m" >/etc/xr871-last-mode
 	[ -x /usr/sbin/fastcfg ] && /usr/sbin/fastcfg save >/dev/null 2>&1
 	xr871d -c sleep
 fi

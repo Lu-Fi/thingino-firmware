@@ -262,8 +262,9 @@ ifneq ($(BR2_THINGINO_UBOOT_VERSION_2013_07),y)
 define THINGINO_UBOOT_INJECT_MMC_DT
 	@DT=$$(sed -n 's/^CONFIG_DEFAULT_DEVICE_TREE="\(.*\)"/\1/p' $(@D)/.config); \
 	[ -n "$$DT" ] && [ -f $(@D)/arch/mips/dts/$$DT.dts ] || exit 0; \
+	$(THINGINO_BOARD_JSON_MAKE) $(@D)/thingino-board.json || exit 1; \
 	$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-uboot/inject-uboot-mmc-dt.sh \
-		$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json \
+		$(@D)/thingino-board.json \
 		$(@D)/arch/mips/dts/$$DT.dts "$$DT" "$(THINGINO_UBOOT_MMC_BUS_WIDTH)"
 endef
 UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_INJECT_MMC_DT
@@ -285,8 +286,9 @@ ifneq ($(BR2_THINGINO_UBOOT_VERSION_2013_07),y)
 define THINGINO_UBOOT_INJECT_GPIO_DT
 	@DT=$$(sed -n 's/^CONFIG_DEFAULT_DEVICE_TREE="\(.*\)"/\1/p' $(@D)/.config); \
 	[ -n "$$DT" ] && [ -f $(@D)/arch/mips/dts/$$DT.dts ] || exit 0; \
+	$(THINGINO_BOARD_JSON_MAKE) $(@D)/thingino-board.json || exit 1; \
 	$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-uboot/inject-uboot-gpio-dt.sh \
-		$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json \
+		$(@D)/thingino-board.json \
 		$(@D)/arch/mips/dts/$$DT.dts "$$DT"
 	$(call KCONFIG_ENABLE_OPT,CONFIG_GPIO_HOG,$(@D)/.config)
 	$(UBOOT_KCONFIG_MAKE) olddefconfig
@@ -304,8 +306,9 @@ ifneq ($(BR2_THINGINO_UBOOT_VERSION_2013_07),y)
 define THINGINO_UBOOT_INJECT_AUDIO_DT
 	@DT=$$(sed -n 's/^CONFIG_DEFAULT_DEVICE_TREE="\(.*\)"/\1/p' $(@D)/.config); \
 	[ -n "$$DT" ] && [ -f $(@D)/arch/mips/dts/$$DT.dts ] || exit 0; \
+	$(THINGINO_BOARD_JSON_MAKE) $(@D)/thingino-board.json || exit 1; \
 	$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-uboot/inject-uboot-audio-dt.sh \
-		$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json \
+		$(@D)/thingino-board.json \
 		$(@D)/arch/mips/dts/$$DT.dts "$$DT"
 endef
 UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_INJECT_AUDIO_DT

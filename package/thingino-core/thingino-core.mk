@@ -6,6 +6,13 @@ THINGINO_CORE_DEPENDENCIES = host-thingino-jct
 THINGINO_CORE_OUTPUT_FILE = $(TARGET_DIR)/etc/thingino.json
 THINGINO_CORE_STAGING_DIR = $(TARGET_DIR)/usr/share/thingino-defaults
 
+# Board json for the U-Boot and kernel DT injectors: the profile json with the
+# user layers on top, so a user gpio override reaches the DTs too. Usage in a
+# hook: $(THINGINO_BOARD_JSON_MAKE) <out.json> (no out file = no profile json).
+THINGINO_BOARD_JSON_MAKE = python3 $(BR2_EXTERNAL_THINGINO_PATH)/scripts/board-json.py \
+	$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json \
+	$(THINGINO_USER_JSON_FILES)
+
 define THINGINO_CORE_INSTALL_TARGET_CMDS
 	# Create the base thingino.json and staging directory
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_THINGINO_PATH)/configs/common.thingino.json \

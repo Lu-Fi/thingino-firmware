@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- U-Boot / kernel 7.x device trees: the DT injectors now read the profile
+  thingino.json with the user layers (thingino.user.json) merged on top
+  (scripts/board-json.py), like the image's /etc/thingino.json. Before, a
+  user gpio override such as `gpio.mmc_cd: -1` reached the runtime config
+  but not the U-Boot or kernel DT.
 - wifi-mt7601u / kernel 7.x: MT7601U boards get Wi-Fi again on the mainline
   kernel. The vendor mt7601sta driver does not build on 7.x, so there the
   in-tree mac80211 driver `mt7601u` (nl80211, firmware

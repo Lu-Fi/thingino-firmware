@@ -45,8 +45,9 @@ endif
 # profile's own .dts is covered; self-skips what the json does not describe.
 ifeq ($(KERNEL_VERSION_7),y)
 define THINGINO_KOPT_BOARD_DT
+	$(THINGINO_BOARD_JSON_MAKE) $(LINUX_DIR)/thingino-board.json || exit 1; \
 	sh $(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-kopt/inject-kernel-dt.sh \
-		$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json \
+		$(LINUX_DIR)/thingino-board.json \
 		$(LINUX_DIR) "$(if $(BR2_PACKAGE_WIFI),$(WIFI_INTERFACE))" \
 		"$(if $(BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT),1)" \
 		"$(if $(BR2_THINGINO_AUDIO_DMIC),1)" \

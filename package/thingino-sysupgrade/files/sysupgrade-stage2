@@ -177,7 +177,7 @@ detach_and_flash() {
 		flash_fn="flash_firmware"
 		[ "$mode" = "full" ] && flash_fn="flash_full"
 		while :; do
-			x=$((x+1))
+			x=$((x + 1))
 			if $flash_fn; then
 				echo "=== Flash completed successfully at $(date) ==="
 				go_reboot
@@ -212,12 +212,23 @@ detach_and_flash() {
 	exit $flash_status
 }
 
+# A USB Wi-Fi dongle keeps its power over reboot -f and can come back
+# half-initialised (mt7601u on 7.x: bad EEPROM, RF reads fail).
+# De-authorise it so its driver stops it. Builtins only (PATH is tmp).
+stop_usb_wlan() {
+	usb=/sys/class/net/wlan0/device/..
+	[ -e "$usb/idVendor" ] && [ -w "$usb/authorized" ] || return 0
+	echo 0 >"$usb/authorized" 2>/dev/null && echo "Stopped USB Wi-Fi"
+	return 0
+}
+
 go_reboot() {
 	echo "Rebooting in 5 seconds..."
 	sleep 5
 	sync
+	stop_usb_wlan
 	if [ -w /proc/jz/reset/reset ]; then
-		echo wdt > /proc/jz/reset/reset
+		echo wdt >/proc/jz/reset/reset
 	fi
 	sleep 2
 	reboot -f

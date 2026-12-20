@@ -8,6 +8,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   JXH42's 1280x720. With timps' 1920x1080 default the main channel failed
   EnableChn on the 7.4 image (`/ch0` answered 503, only the sub stream ran).
   Lu-Fi/openimp#1606.
+- Linux 7.4 mt7601u: the driver trusted a dongle whose MCU still ran the
+  firmware of the previous boot (warm reset, USB power kept) and skipped the
+  reset and upload; the probe then read garbage and Wi-Fi stayed down. The
+  driver now resets a running MCU and uploads the firmware again
+  (package/all-patches/linux/7.4). Lu-Fi/openimp#1608.
 - Wi-Fi on 7.x: a USB radio (mt7601u) stays powered over a warm reset and
   could come back half-initialised (bad EEPROM version, BBP/RF reads fail),
   leaving the camera alive without network. S36wireless stop now unloads the

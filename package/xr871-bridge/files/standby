@@ -8,6 +8,7 @@
 #   xr871.standby.enabled       true to allow standby (default false)
 #   xr871.standby.idle_minutes  idle time before sleeping (default 3)
 #   xr871.standby.on_usb        true = also sleep on USB power (default false)
+#   xr871.pir.arm               false = leave the MCU PIR arming alone (default true)
 #
 # Busy (stays awake): stream/WebRTC/RTSP clients other than localhost, an
 # SSH session, the PIR light, a recent PIR motion, USB power (unless
@@ -16,6 +17,7 @@
 CONF=/etc/thingino.json
 LAST=/run/xr871-standby.last
 MOTION=/run/xr871d.last_motion
+ARMED=/run/xr871-pir.armed
 
 cfg() { jct "$CONF" get "$1" 2>/dev/null; }
 up() { cut -d. -f1 /proc/uptime; }
@@ -24,6 +26,17 @@ up() { cut -d. -f1 /proc/uptime; }
 idle=$(cfg xr871.standby.idle_minutes | tr -dc 0-9)
 [ -n "$idle" ] && [ "$idle" -gt 0 ] || idle=3
 now=$(up)
+
+# the PIR wakes the T30 only when armed in the MCU (query 0x15, set 0x16);
+# a camera fresh from the stock firmware can have it off
+if [ ! -f "$ARMED" ] && [ "$(cfg xr871.pir.arm)" != "false" ]; then
+	r=$(xr871d -c "mcu 0x15 0" 2>/dev/null | sed -n 's/^mcu -> {0x15,0x\(..\)}.*/\1/p')
+	if [ "$r" = "00" ]; then
+		xr871d -c "mcu 0x16 1" >/dev/null 2>&1
+		logger -t xr871-standby "PIR was disarmed in the MCU, armed it"
+	fi
+	[ -n "$r" ] && : >"$ARMED"
+fi
 
 busy() {
 	# remote viewers (timps client list; local helpers use 127.0.0.1)

@@ -7,8 +7,11 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
-# is on the next branch only.
-ifeq ($(KERNEL_VERSION_7),y)
+# is on the next branch only; the T10/T20 7.x port (native since openimp
+# #1616, no patch set) is newer than the T31 7.x pin and its patches below.
+ifneq ($(filter y-t10 y-t20,$(KERNEL_VERSION_7)-$(SOC_FAMILY)),)
+OPEN_TX_ISP_VERSION = 6c16c190efd253790e737c9a9bd161fef91526f1
+else ifeq ($(KERNEL_VERSION_7),y)
 OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
 else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
@@ -30,31 +33,17 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS = \
 	DIR=.
 
 ifneq ($(filter y-t10 y-t20,$(KERNEL_VERSION_7)-$(SOC_FAMILY)),)
-# Mainline 7.x on the T20 and the T10 (which builds the T20 sources): the
-# driver takes its sensor from the mainline V4L2 driver bound in the device
-# tree (t20-7.x/0001), so no sensor module is built here; the kernel gets that
-# driver and the device tree that describes the sensor. The driver compiles
-# the SDK's 3.10 T20 sources: they are copied from the ingenic-sdk build and
-# adapted to 7.x (t20-7.x/sdk/). The T10 adds its build glue (t10-7.x/).
-define OPEN_TX_ISP_APPLY_T20_7X_PATCHES
-	$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t20-7.x 0*.patch
-	if [ "$(SOC_FAMILY)" = t10 ]; then \
-		$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t10-7.x 0*.patch; \
-	fi
-endef
-OPEN_TX_ISP_POST_PATCH_HOOKS += OPEN_TX_ISP_APPLY_T20_7X_PATCHES
-OPEN_TX_ISP_T20_SDK_DIR = $(firstword $(wildcard $(BUILD_DIR)/ingenic-sdk-*))
+# Mainline 7.x on the T20 and the T10 (which builds the T20 sources): the 7.x
+# port is in open-tx-isp (kernel API map, platform driver on the
+# "ingenic,t20-isp"/"ingenic,t10-isp" device tree node, V4L2 sensor bridge on
+# the SDK's v4l2-shim-core.h) and builds against the SDK's 7.x tree, linked
+# into the driver's external/ingenic-sdk. The driver drives the sensor's
+# mainline V4L2 driver bound in the device tree, so no sensor module is built
+# here; the kernel gets that driver and the device tree that describes the
+# sensor.
 define OPEN_TX_ISP_T20_7X_SDK_TREE
-	rm -rf $(@D)/external/ingenic-sdk
-	mkdir -p $(@D)/external/ingenic-sdk/3.10.14/isp
-	cp -a $(OPEN_TX_ISP_T20_SDK_DIR)/include $(@D)/external/ingenic-sdk/
-	cp -a $(OPEN_TX_ISP_T20_SDK_DIR)/3.10.14/isp/t20 \
-		$(@D)/external/ingenic-sdk/3.10.14/isp/
-	$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t20-7.x/sdk 0*.patch
-	if [ "$(SOC_FAMILY)" = t10 ]; then \
-		ln -sfn t20 $(@D)/external/ingenic-sdk/3.10.14/isp/t10 && \
-		$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t10-7.x/sdk 0*.patch; \
-	fi
+	mkdir -p $(@D)/external/ingenic-sdk
+	ln -sfn $(INGENIC_SDK_DIR)/7.x $(@D)/external/ingenic-sdk/7.x
 endef
 OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_T20_7X_SDK_TREE
 # the sensor is built into the kernel: no sensor module to load

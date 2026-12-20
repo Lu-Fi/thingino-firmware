@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- open-tx-isp: the T10 and T20 on kernel 7.x build the driver's native 7.x
+  port (open-tx-isp 6c16c190, the T10 support added there by
+  Lu-Fi/openimp#1616) against the SDK's 7.x tree; the patch sets
+  package/open-tx-isp/t10-7.x and t20-7.x (made for the old pin 18601ae) are
+  gone. The sensor stays the kernel's V4L2 driver and device tree.
 - noname_t10l_jxh42_mt7601_k7: a profile timps.conf sets video0 to the
   JXH42's 1280x720. With timps' 1920x1080 default the main channel failed
   EnableChn on the 7.4 image (`/ch0` answered 503, only the sub stream ran).

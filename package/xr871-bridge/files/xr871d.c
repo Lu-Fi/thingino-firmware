@@ -173,20 +173,51 @@ static void run_hook(const char *hook, const char *arg)
 }
 
 /*
- * PIR power-on after a night standby: white light on at once, long before
- * the pir hook can run (it needs the full userland). Same registers as
- * wlight: TCU4 PWM, 30 us period, light on while PC25 is low, PC25 in
- * function 0. The standby hook writes "night <percent>" to LASTMODE_FILE
- * (fastcfg keeps it); the pir hook takes over the timer later.
+ * PIR power-on in the dark: white light on at once, long before the pir hook
+ * can run (it needs the full userland). Darkness comes from the light sensor
+ * on SADC AUX channel 0 (read before the light, it sees the LED), compared
+ * with the level the standby hook wrote to LASTMODE_FILE ("<night|day|off>
+ * <percent> <dark level>", fastcfg keeps it); without a reading the noted
+ * night/day decides. Light: the wlight registers (TCU4 PWM, 30 us, on while
+ * PC25 is low, PC25 in function 0). The pir hook takes over the timer.
  */
 #define LASTMODE_FILE	"/etc/xr871-last-mode"
 #define EARLY_LIGHT	"/run/xr871-light-early"
+#define LIGHT_LEVEL	"/run/xr871-light-level"
 static void logk(const char *fmt, ...);
+
+static volatile uint32_t *map_reg(int fd, off_t base)
+{
+	void *p = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, base);
+
+	return p == MAP_FAILED ? NULL : p;
+}
+
+/* SADC AUX ch0 raw (0..1023), -1 on timeout */
+static int read_light(volatile uint32_t *cpm, volatile uint32_t *adc)
+{
+	struct timespec d = { 0, 2000000 };
+	int i, v;
+
+	cpm[0x20 / 4] &= ~(1u << 13);	/* CLKGR0: SADC clock on */
+	adc[0x00 / 4] = 0x8000;		/* ADENA: power down */
+	adc[0x08 / 4] = 0xff;		/* ADCTRL: irqs masked */
+	adc[0x0c / 4] = 1;		/* ADSTATE: clear aux done */
+	adc[0x00 / 4] = 0;		/* power up */
+	nanosleep(&d, NULL);
+	adc[0x00 / 4] = 1;		/* start aux */
+	for (i = 0; i < 100 && !(adc[0x0c / 4] & 1); i++)
+		nanosleep(&(struct timespec){ 0, 100000 }, NULL);
+	v = (adc[0x0c / 4] & 1) ? (int)(adc[0x10 / 4] & 0x3ff) : -1;
+	adc[0x00 / 4] = 0x8000;
+	return v;
+}
+
 static void early_white_light(void)
 {
-	volatile uint32_t *t, *g;
-	char buf[32];
-	int fd, n, pct = 80;
+	volatile uint32_t *t, *g, *cpm, *adc;
+	char buf[48], lv[16];
+	int fd, n, pct = 80, dark = 20, level, on;
 	const uint32_t pc25 = 1u << 25;
 
 	fd = open(LASTMODE_FILE, O_RDONLY);
@@ -194,24 +225,31 @@ static void early_white_light(void)
 		return;
 	n = read(fd, buf, sizeof(buf) - 1);
 	close(fd);
-	if (n < 5 || strncmp(buf, "night", 5) != 0)
+	if (n < 2)
 		return;
 	buf[n] = 0;
-	if (sscanf(buf + 5, "%d", &pct) != 1 || pct < 1 || pct > 99)
+	if (strncmp(buf, "off", 3) == 0)
+		return;
+	if (sscanf(buf, "%*s %d %d", &pct, &dark) < 1 || pct < 1 || pct > 99)
 		pct = 80;
 	fd = open("/dev/mem", O_RDWR | O_SYNC);
 	if (fd < 0)
 		return;
-	t = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x10002000);
-	g = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x10012000);
+	t = map_reg(fd, 0x10002000);
+	g = map_reg(fd, 0x10012000);
+	cpm = map_reg(fd, 0x10000000);
+	adc = map_reg(fd, 0x10070000);
 	close(fd);
-	if (t == MAP_FAILED || g == MAP_FAILED) {
-		if (t != MAP_FAILED)
-			munmap((void *)t, 0x1000);
-		if (g != MAP_FAILED)
-			munmap((void *)g, 0x1000);
-		return;
-	}
+	if (!t || !g || !cpm || !adc)
+		goto out;
+	level = read_light(cpm, adc);
+	snprintf(lv, sizeof(lv), "%d\n", level);
+	write_str(LIGHT_LEVEL, lv);
+	on = level >= 0 ? level < dark : strncmp(buf, "night", 5) == 0;
+	logk("PIR wake: light sensor %d (dark below %d) -> white light %s",
+	     level, dark, on ? "on" : "off");
+	if (!on)
+		goto out;
 	t[0x18 / 4] = 0x10;			/* TECR: stop ch4 */
 	t[0x34 / 4] = 0x10 | 0x10 << 16;	/* TMSR: mask ch4 irqs */
 	t[0x8c / 4] = 0x4;			/* TCSR4: EXT clock, pwm off */
@@ -224,10 +262,16 @@ static void early_white_light(void)
 	g[0x28 / 4] = pc25;
 	g[0x38 / 4] = pc25;
 	g[0x48 / 4] = pc25;
-	munmap((void *)t, 0x1000);
-	munmap((void *)g, 0x1000);
 	write_str(EARLY_LIGHT, "1\n");
-	logk("PIR wake after a night standby: white light on (%d %%)", pct);
+out:
+	if (t)
+		munmap((void *)t, 0x1000);
+	if (g)
+		munmap((void *)g, 0x1000);
+	if (cpm)
+		munmap((void *)cpm, 0x1000);
+	if (adc)
+		munmap((void *)adc, 0x1000);
 }
 
 /* PIR: remember the time (seconds since boot, for the standby policy) and

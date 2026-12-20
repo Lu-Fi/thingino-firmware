@@ -28,7 +28,14 @@ if [ "$pct" -le 0 ]; then
 fi
 [ "$pct" -gt 99 ] && pct=99
 per=720
-lo=$((per * pct / 100))        # the light is on while the pin is low
+lo=$((per * pct / 100)) # the light is on while the pin is low
+# already running (e.g. switched on by xr871d at a PIR wake): only the duty,
+# a restart would stop the PWM for the ~0.1 s of devmem calls (visible)
+if [ "$("$0" status)" = 1 ]; then
+	w $T+0x84 $lo
+	echo "on $pct% (TDFR $per TDHR $lo)"
+	exit 0
+fi
 w $T+0x18 $B4                  # TECR: disable ch4
 w $T+0x34 $((B4 | (B4 << 16))) # TMSR: mask full/half irq of ch4
 w $T+0x8c 0x4                  # TCSR4: EXT clock, prescale 1, pwm off

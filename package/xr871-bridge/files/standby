@@ -72,13 +72,14 @@ if [ $((now - last)) -ge $((idle * 60)) ]; then
 	logger -t xr871-standby "idle for ${idle} min, T30 goes to standby"
 	rm -f "$LAST"
 	# day/night for the PIR light after the next power-on (fastcfg keeps it)
-	# "night <percent>" lets xr871d switch the light on right at a PIR power-on
+	# for xr871d at the next PIR power-on: "<night|day|off> <percent> <dark level>"
 	m=$(cat /run/thingino/daynight_mode 2>/dev/null)
-	if [ "$m" = "night" ] && [ "$(cfg gpio.white.pir)" != "false" ]; then
-		b=$(cfg gpio.white.brightness | tr -dc 0-9)
-		m="night ${b:-80}"
+	if [ "$(cfg gpio.white.pir)" = "false" ]; then
+		m=off
 	elif [ -n "$m" ]; then
-		m=day
+		b=$(cfg gpio.white.brightness | tr -dc 0-9)
+		d=$(cfg gpio.white.dark_level | tr -dc 0-9)
+		m="$m ${b:-80} ${d:-20}"
 	fi
 	[ -n "$m" ] && [ "$m" != "$(cat /etc/xr871-last-mode 2>/dev/null)" ] &&
 		echo "$m" >/etc/xr871-last-mode

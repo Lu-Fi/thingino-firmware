@@ -34,6 +34,9 @@ if [ "$1" = "wake" ]; then
 	done
 fi
 
+# "night": from the daynight hook after a recent motion; let /sbin/daynight
+# set the night state first, then as a motion
+[ "$1" = "night" ] && sleep 2
 [ "$(cfg gpio.white.pir)" = "false" ] && exit 0
 secs=$(cfg gpio.white.pir_seconds | tr -dc 0-9)
 [ -n "$secs" ] && [ "$secs" -gt 0 ] || secs=60

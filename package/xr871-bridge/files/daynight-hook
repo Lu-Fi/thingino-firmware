@@ -72,7 +72,9 @@ case $1 in
 		m=$(cat /run/xr871d.last_motion 2>/dev/null | tr -dc 0-9)
 		s=$(jct "$CONF" get gpio.white.pir_seconds 2>/dev/null | tr -dc 0-9)
 		if [ -n "$m" ] && [ $(($(cut -d. -f1 /proc/uptime) - m)) -lt "${s:-60}" ]; then
-			(sleep 2 && /usr/libexec/xr871/pir motion) >/dev/null 2>&1 &
+			# not a subshell: a process named "daynight" makes
+			# /sbin/daynight's singleton check fail
+			/usr/libexec/xr871/pir night >/dev/null 2>&1 &
 		fi
 		exec /sbin/daynight "$@"
 		;;

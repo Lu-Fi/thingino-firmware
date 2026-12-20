@@ -193,30 +193,44 @@ static volatile uint32_t *map_reg(int fd, off_t base)
 	return p == MAP_FAILED ? NULL : p;
 }
 
-/* SADC AUX ch0 raw (0..1023), -1 on timeout */
-static int read_light(volatile uint32_t *cpm, volatile uint32_t *adc)
+/* one SADC AUX conversion (0..1023), -1 on timeout */
+static int sadc_aux(volatile uint32_t *adc)
+{
+	int i;
+
+	adc[0x0c / 4] = 1;		/* ADSTATE: clear aux done */
+	adc[0x00 / 4] = 1;		/* ADENA: start aux */
+	for (i = 0; i < 100 && !(adc[0x0c / 4] & 1); i++)
+		nanosleep(&(struct timespec){ 0, 100000 }, NULL);
+	return (adc[0x0c / 4] & 1) ? (int)(adc[0x10 / 4] & 0x3ff) : -1;
+}
+
+/* light sensor on SADC AUX ch0: median of 3 after a dropped first
+ * conversion (the first one after a power-on can be off), -1 on error */
+static int read_light(volatile uint32_t *cpm, volatile uint32_t *adc, int v[4])
 {
 	struct timespec d = { 0, 2000000 };
-	int i, v;
+	int i, a, b, c;
 
 	cpm[0x20 / 4] &= ~(1u << 13);	/* CLKGR0: SADC clock on */
 	adc[0x00 / 4] = 0x8000;		/* ADENA: power down */
 	adc[0x08 / 4] = 0xff;		/* ADCTRL: irqs masked */
-	adc[0x0c / 4] = 1;		/* ADSTATE: clear aux done */
 	adc[0x00 / 4] = 0;		/* power up */
 	nanosleep(&d, NULL);
-	adc[0x00 / 4] = 1;		/* start aux */
-	for (i = 0; i < 100 && !(adc[0x0c / 4] & 1); i++)
-		nanosleep(&(struct timespec){ 0, 100000 }, NULL);
-	v = (adc[0x0c / 4] & 1) ? (int)(adc[0x10 / 4] & 0x3ff) : -1;
+	for (i = 0; i < 4; i++)
+		v[i] = sadc_aux(adc);
 	adc[0x00 / 4] = 0x8000;
-	return v;
+	a = v[1], b = v[2], c = v[3];
+	if (a < 0 || b < 0 || c < 0)
+		return -1;
+	return a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
 }
 
 static void early_white_light(void)
 {
 	volatile uint32_t *t, *g, *cpm, *adc;
-	char buf[48], lv[16];
+	char buf[48], lv[48];
+	int v[4];
 	int fd, n, pct = 80, dark = 20, level, on;
 	const uint32_t pc25 = 1u << 25;
 
@@ -242,12 +256,12 @@ static void early_white_light(void)
 	close(fd);
 	if (!t || !g || !cpm || !adc)
 		goto out;
-	level = read_light(cpm, adc);
-	snprintf(lv, sizeof(lv), "%d\n", level);
+	level = read_light(cpm, adc, v);
+	snprintf(lv, sizeof(lv), "%d (%d %d %d %d)\n", level, v[0], v[1], v[2], v[3]);
 	write_str(LIGHT_LEVEL, lv);
 	on = level >= 0 ? level < dark : strncmp(buf, "night", 5) == 0;
-	logk("PIR wake: light sensor %d (dark below %d) -> white light %s",
-	     level, dark, on ? "on" : "off");
+	logk("PIR wake: light sensor %d (%d %d %d %d, dark below %d) -> white light %s",
+	     level, v[0], v[1], v[2], v[3], dark, on ? "on" : "off");
 	if (!on)
 		goto out;
 	t[0x18 / 4] = 0x10;			/* TECR: stop ch4 */

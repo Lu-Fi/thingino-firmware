@@ -45,6 +45,11 @@ running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 
 dark() {
 	[ "$WAKE" = 1 ] && early_on && return 0
+	# light sensor first (read once, below, while the LED is still off)
+	[ -n "$LEVEL" ] && {
+		[ "$LEVEL" -lt "$DARK_LEVEL" ]
+		return
+	}
 	[ "$(cat /run/thingino/daynight_mode 2>/dev/null)" = "night" ] && return 0
 	g=$(timeout 2 cat /proc/jz/isp/isp-m0 2>/dev/null | sed -n 's/^ISP total gain : *\([0-9]*\).*/\1/p')
 	[ -n "$g" ] && [ "$g" -ge "$DARK_GAIN" ]
@@ -52,6 +57,13 @@ dark() {
 
 WAKE=0
 [ "$1" = "wake" ] && WAKE=1
+LEVEL=
+DARK_LEVEL=$(cfg gpio.white.dark_level | tr -dc 0-9)
+DARK_LEVEL=${DARK_LEVEL:-20}
+if ! running && ! early_on; then
+	LEVEL=$(wlight sense 2>/dev/null | tr -dc 0-9)
+	[ -n "$LEVEL" ] && logger -t pir-light "$1: light sensor $LEVEL (dark below $DARK_LEVEL)"
+fi
 # after a PIR power-on the AE needs a few frames: poll the gain up to 5 s
 if [ "$1" = "wake" ]; then
 	i=0

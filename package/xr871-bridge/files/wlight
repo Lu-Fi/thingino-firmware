@@ -6,6 +6,25 @@ B4=0x10
 P25=0x2000000
 pct=${1:-0}
 w() { devmem $(($1)) 32 $(($2)); }
+if [ "$pct" = sense ]; then # light sensor (SADC AUX ch0): median of 3 after one dropped
+	A=0x10070000
+	w 0x10000020 $(($(devmem 0x10000020 32) & ~0x2000))
+	w $A 0x8000
+	w $A+0x08 0xff
+	w $A 0
+	sleep 0.01
+	v=""
+	for i in 0 1 2 3; do
+		w $A+0x0c 1
+		w $A 1
+		n=0
+		while [ $(($(devmem $((A + 0x0c)) 32) & 1)) -eq 0 ] && [ $n -lt 20 ]; do n=$((n + 1)); done
+		[ $i -gt 0 ] && v="$v $(($(devmem $((A + 0x10)) 32) & 0x3ff))"
+	done
+	w $A 0x8000
+	echo "${v# }" | tr ' ' '\n' | sort -n | sed -n 2p
+	exit 0
+fi
 if [ "$pct" = status ]; then # 1 when TCU4 runs and PC25 is in PWM function
 	ter=$(devmem $((T + 0x10)) 32)
 	msk=$(devmem $((GC + 0x20)) 32)
@@ -13,7 +32,7 @@ if [ "$pct" = status ]; then # 1 when TCU4 runs and PC25 is in PWM function
 	exit 0
 fi
 case "$pct" in *[!0-9]* | '')
-	echo "usage: wlight 0-99|status" >&2
+	echo "usage: wlight 0-99|status|sense" >&2
 	exit 1
 	;;
 esac

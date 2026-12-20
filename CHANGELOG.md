@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- S03mac (Ingenic): a Wi-Fi-only board has no eth.mac, so S03mac ran on
+  its first boot and replaced a wlan.mac from the user json layer with the
+  serial-derived address (wlan0 came up on another MAC and got another DHCP
+  lease). S03mac now keeps a wlan.mac that is already set and only derives
+  one when it is missing. Lu-Fi/openimp#1607.
 - wifi-mt7601u / kernel 7.x: MT7601U boards get Wi-Fi again on the mainline
   kernel. The vendor mt7601sta driver does not build on 7.x, so there the
   in-tree mac80211 driver `mt7601u` (nl80211, firmware

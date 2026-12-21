@@ -85,11 +85,21 @@ echo $((now + secs)) >"$UNTIL"
 logger -t pir-light "motion in the dark: white light on for ${secs}s"
 light white on
 (
+	# the sensor now sees the LED: its level with the LED alone is the
+	# baseline; a clear rise above it means a room light came on
+	sleep 1
+	base=$(wlight sense 2>/dev/null | tr -dc 0-9)
+	why="time is up"
 	while [ "$(up)" -lt "$(cat "$UNTIL" 2>/dev/null || echo 0)" ]; do
 		sleep 2
+		l=$(wlight sense 2>/dev/null | tr -dc 0-9)
+		if [ -n "$base" ] && [ -n "$l" ] && [ "$base" -lt 900 ] && [ "$l" -gt $((base + 150)) ]; then
+			why="room light on (sensor $l, LED alone $base)"
+			break
+		fi
 	done
 	light white off
-	logger -t pir-light "white light off"
+	logger -t pir-light "white light off: $why"
 	rm -f "$PIDF" "$UNTIL"
 ) &
 echo $! >"$PIDF"

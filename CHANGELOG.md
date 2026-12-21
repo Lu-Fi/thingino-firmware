@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- thingino-wpa_supplicant: new BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
+  option builds wpa_supplicant from a short feature list (nl80211,
+  WPA2-PSK station, AP mode, mbedtls backend with SAE) and trims unused
+  libnl libraries, to save about 0.5 MB of rootfs on 8 MB boards. The
+  noname_t10l_jxh42_mt7601_k7 profile enables it: with the stock
+  wpa_supplicant its rootfs was 454 KB over the JFFS2 layout limit once
+  the MT7601U Wi-Fi was added. Lu-Fi/openimp#1608.
 - Linux 7.4 mt7601u: the driver trusted a dongle whose MCU still ran the
   firmware of the previous boot (warm reset, USB power kept) and skipped the
   reset and upload; the probe then read garbage and Wi-Fi stayed down. The

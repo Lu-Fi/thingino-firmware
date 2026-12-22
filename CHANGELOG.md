@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T23/T32 kernel 4.4.94 and T32/T33 kernel 5.15.170: the ingenic_vpu
+  (Helix/Radix) job waits and the channel/VPU request waits no longer
+  restart on -ERESTARTSYS (soc/t23 patch 0003, soc/t32 patch 0005,
+  5.15.170 patch 0011, Lu-Fi/openimp#1612). The vendor restarted an
+  interruptible wait with a fresh timeout on every signal, so a killed
+  streamer with a hung VPU job (or waiting for a busy channel/VPU) looped
+  in the kernel for good. The waits are uninterruptible and bounded by
+  the job's mdelay, as on T41 (#1278). The 3.10.14 soc_vpu has the
+  equivalent fix on aperto (0097, 0102, 0103).
 - T41 kernel: a hung Helix (JPEG, VPU1) job no longer kills the SoC
   (linux 4.4.94 soc/t41 patch 0003, Lu-Fi/openimp#1278, beyond vendor).
   A job that reads from the IVDC and never gets its picture left a bus

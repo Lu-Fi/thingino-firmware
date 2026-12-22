@@ -1,0 +1,130 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ingenic_vpu: VPU waits do not restart on -ERESTARTSYS (t23)
+
+On top of soc/t23 0001; touches no file of the other soc/t23 patches.
+
+The vendor waits in helix.c (vpu_wait_complete, vpu_wait_bs_complete) and soc_vpu.c
+(soc_channel_request, soc_vpu_request) are interruptible and restart on -ERESTARTSYS
+with a fresh timeout.  A signal that stays pending (SIGKILL of a
+streamer whose VPU job hangs, or that waits for a busy channel/VPU)
+makes the task loop in the kernel for good: the timeout recovery never
+runs and the process never exits.
+
+All of these waits are now uninterruptible and bounded by the job's
+mdelay (wait_for_completion_timeout), so the timeout path runs and the
+task leaves the kernel after at most mdelay.  The -ERESTARTSYS branches
+and their restart labels are gone (in vpu_wait_bs_complete the t23
+vendor did not restart but fell through with a stale length).  Same change as the t41 Helix fix
+(Lu-Fi/openimp#1278) for Lu-Fi/openimp#1612.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -335,8 +335,12 @@
+ 		goto err_copy_from_user;
+ 	}
+ 	fclist = list_entry(sc->fclist_head, struct free_channel_list, fclist_head);
+-find_channel_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
++	/*
++	 * Lu-Fi/openimp#1612: uninterruptible and bounded by mdelay; the vendor
++	 * restarted an interruptible wait on -ERESTARTSYS with a fresh timeout,
++	 * so a pending signal (SIGKILL of a streamer with a hung job) spun here.
++	 */
++	ret = wait_for_completion_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
+ 	if (ret > 0) {
+ 		spin_lock_irqsave(&fclist->slock, fcflag);
+ 		if (list_empty(&fclist->fclist_head)) {
+@@ -377,9 +381,6 @@
+ 			ret = -EINVAL;
+ 			goto err_copy_to_user;
+ 		}
+-	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fclist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_channel_try_point;
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fclist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+@@ -419,7 +420,12 @@
+ 
+ 	//start = current_kernel_time();
+ find_vpu_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * Lu-Fi/openimp#1612: uninterruptible and bounded by mdelay; the vendor
++	 * restarted an interruptible wait on -ERESTARTSYS with a fresh timeout,
++	 * so a pending signal (SIGKILL of a streamer with a hung job) spun here.
++	 */
++	ret = wait_for_completion_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
+ 	if (ret > 0) {
+ 		struct vpu *vpu = NULL;
+ 		spin_lock_irqsave(&fvlist->slock, fvflag);
+@@ -491,9 +497,6 @@
+ 		spin_lock_irqsave(&fvlist->slock, fvflag);
+ 		cnode->workphase = WORKING;
+ 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
+-	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fvlist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_vpu_try_point;
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fvlist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -243,8 +243,12 @@
+ 	long ret = 0, bsreadcnt = 3;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * Lu-Fi/openimp#1612: uninterruptible and bounded by mdelay; the vendor
++	 * restarted an interruptible wait on -ERESTARTSYS with a fresh timeout,
++	 * so a pending signal (SIGKILL of a streamer with a hung job) spun here.
++	 */
++	ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+ 	if ((ret > 0) && (cnode->codecdir == HWJPEGDEC)) {
+ 		vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
+ 		vpu->cmpx = 0;
+@@ -268,9 +272,6 @@
+ 	if ((ret > 0) && vpu->bslen) {
+ 		ret = 0;
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+-	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		//dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
+@@ -323,7 +324,11 @@
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+ hard_vpu_wait_bs_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * Lu-Fi/openimp#1612: uninterruptible and bounded by mdelay; on
++	 * -ERESTARTSYS the vendor fell through with a stale length.
++	 */
++	ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+ 	vpu_stat = vpu->status;
+ 	bs_paddr = vpu_readl(vpu, REG_EMC_BS_ADDR);
+ 
+@@ -352,8 +357,6 @@
+ 		if ((ret > 0) && vpu->bslen) {
+ 			ret = 0;
+ 			dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+-		} else if (ret == -ERESTARTSYS) {
+-			dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+ 		} else {
+ 			dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 			//dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
+@@ -412,8 +415,6 @@
+ 		if ((ret > 0) && vpu->bslen) {
+ 			ret = 0;
+ 			dev_dbg(vpu->vpu.dev, "[%d:%d] wait bs_complete finish\n", current->tgid, current->pid);
+-		} else if (ret == -ERESTARTSYS) {
+-			dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+ 		} else {
+ 			dev_warn(dev, "[%d:%d] wait_for_bs_completion timeout\n", current->tgid, current->pid);
+ #ifdef DUMP_HELIX_REG

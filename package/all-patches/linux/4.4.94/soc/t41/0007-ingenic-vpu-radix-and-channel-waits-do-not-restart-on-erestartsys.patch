@@ -1,0 +1,71 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ingenic_vpu: Radix and channel waits do not restart on -ERESTARTSYS (t41)
+
+On top of soc/t41 0001 and 0003 (Helix + VPU request wait, #1278).
+
+The vendor waits in radix.c vpu_wait_complete() and soc_vpu.c
+soc_channel_request() (free channel list) are interruptible and restart
+on -ERESTARTSYS with a fresh timeout.  A signal that stays pending
+(SIGKILL of a streamer whose Radix job hangs, or that waits for a free
+channel) makes the task loop in the kernel for good: the timeout
+recovery never runs and the process never exits.
+
+Both waits are now uninterruptible and bounded by the job's mdelay
+(wait_for_completion_timeout), so the timeout path runs and the task
+leaves the kernel after at most mdelay.  The -ERESTARTSYS branches and
+their restart labels are gone.  Same change as the t41 Helix fix
+(Lu-Fi/openimp#1278) and the t23/t32 fix (Lu-Fi/openimp#1612), for
+Lu-Fi/openimp#1680.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/radix/radix.c
++++ b/drivers/video/ingenic_vpu/radix/radix.c
+@@ -406,14 +406,15 @@
+ 	long ret = 0;
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * Lu-Fi/openimp#1680: uninterruptible and bounded by mdelay; the vendor
++	 * restarted an interruptible wait on -ERESTARTSYS with a fresh timeout,
++	 * so a pending signal (SIGKILL of a streamer with a hung job) spun here.
++	 */
++	ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 		ret = 0;
+-	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -336,8 +336,12 @@
+ 		goto err_copy_from_user;
+ 	}
+ 	fclist = list_entry(sc->fclist_head, struct free_channel_list, fclist_head);
+-find_channel_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
++	/*
++	 * Lu-Fi/openimp#1680: uninterruptible and bounded by mdelay; the vendor
++	 * restarted an interruptible wait on -ERESTARTSYS with a fresh timeout,
++	 * so a pending signal (SIGKILL of a streamer with a hung job) spun here.
++	 */
++	ret = wait_for_completion_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
+ 	if (ret > 0) {
+ 		spin_lock_irqsave(&fclist->slock, fcflag);
+ 		if (list_empty(&fclist->fclist_head)) {
+@@ -378,9 +382,6 @@
+ 			ret = -EINVAL;
+ 			goto err_copy_to_user;
+ 		}
+-	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fclist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_channel_try_point;
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fclist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;

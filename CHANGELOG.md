@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 kernel: the Radix (H.264/H.265) job wait and the free-channel wait
+  no longer restart on -ERESTARTSYS (linux 4.4.94 soc/t41 patch 0007,
+  Lu-Fi/openimp#1680). Both are uninterruptible and bounded by the job's
+  mdelay, like the t41 Helix fix (#1278): killing a streamer whose Radix
+  job hangs, or that waits for a free channel, no longer leaves it
+  spinning in the kernel.
 - T41 kernel: a hung Helix (JPEG, VPU1) job no longer kills the SoC
   (linux 4.4.94 soc/t41 patch 0003, Lu-Fi/openimp#1278, beyond vendor).
   A job that reads from the IVDC and never gets its picture left a bus

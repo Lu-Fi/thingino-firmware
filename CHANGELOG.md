@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- qemu_t30x: ISP clock 150 MHz (as the real T30X sc4236 profiles) and rmem 56 MB. At the 90 MHz default QEMU >= 0.7.4x
+  models the T30 ISP load of a 2304 px sc4236 line at 48000 lines/s as > 0.98 and drops every frame (0 ISP IRQs); the
+  2304x1536 pools do not fit into 20 MB rmem (vbm_chn0 6120 KB failed) (Lu-Fi/openimp#1807).
+
 - rootfs_script: a user overlay etc/hostname now only sets the rootfs /etc/hostname and /etc/hosts; os-release keeps
   the generated ing-<model> name, so S04hostname treats the overlay name as custom and no longer appends -xxxx
   (Lu-Fi/openimp#1571).

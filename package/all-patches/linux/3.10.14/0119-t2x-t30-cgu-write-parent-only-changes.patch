@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lu-Fi <lutz@fiebach.de>
+Date: Thu, 24 Dec 2026 21:00:00 +0100
+Subject: [PATCH] MIPS: ingenic: t20/t21/t23/t30: apply parent-only CGU changes
+
+cgu_set_parent() builds a register value with the requested parent
+selector and a divider for that parent, but writes it only when the
+divider differs from the current hardware value. A parent change that
+keeps the divider is skipped while clk->parent is updated, so the clock
+tree and CPM disagree (e.g. a sensor driver that moves cgu_cim to another
+PLL keeps running from the boot loader's parent).
+
+Same change as 0091 for T31: the write test covers the divider and the
+parent selector (bit 31 for SELECTOR_2 muxes, bits 31:30 otherwise; the
+bits this function itself sets). cgu_set_parent is identical in the four
+SoC trees; T10 differs and is not touched here.
+
+Host model of the write decision (running clock, all parent / divider
+pairs): the old test skips 42 changes that need a write, the new one none,
+and writes nothing extra. Compile-checked for soc-t30 and soc-t23.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff --git a/arch/mips/xburst/soc-t20/common/clk/clk_cgu.c b/arch/mips/xburst/soc-t20/common/clk/clk_cgu.c
+--- a/arch/mips/xburst/soc-t20/common/clk/clk_cgu.c
++++ b/arch/mips/xburst/soc-t20/common/clk/clk_cgu.c
+@@ -272,7 +272,7 @@
+ {
+ 	int i,tmp;
+ 	int no = CLK_CGU_NO(clk->flags);
+-	unsigned int reg_val,cgu,mask;
++	unsigned int reg_val,cgu,mask,parent_mask;
+ 	int ce,stop,busy;
+ 	unsigned long flags;
+ 	stop = cgu_clks[no].ce_busy_stop;
+@@ -280,6 +280,7 @@
+ 	ce = stop + 2;
+ 	mask = (1 << cgu_clks[no].div) - 1;
+ 
++	parent_mask = cgu_clks[no].sel == SELECTOR_2 ? (1U << 31) : (3U << 30);
+ 	for(i = 0;i < 4;i++) {
+ 		if(selector[cgu_clks[no].sel].route[i] == get_clk_id(parent)){
+ 			break;
+@@ -313,7 +314,7 @@
+ 
+ 	if(reg_val & (1 << stop))
+ 		cgu_clks[no].cache = cgu;
+-	else if((mask & reg_val) != i){
++	else if((reg_val ^ cgu) & (mask | parent_mask)){
+ 		cpm_outl(cgu, cgu_clks[no].off);
+ 		while(cpm_test_bit(busy,cgu_clks[no].off))
+ 			printk("wait stable.[%d][%s]\n",__LINE__,clk->name);
+diff --git a/arch/mips/xburst/soc-t21/common/clk/clk_cgu.c b/arch/mips/xburst/soc-t21/common/clk/clk_cgu.c
+--- a/arch/mips/xburst/soc-t21/common/clk/clk_cgu.c
++++ b/arch/mips/xburst/soc-t21/common/clk/clk_cgu.c
+@@ -313,7 +313,7 @@
+ {
+ 	int i,tmp;
+ 	int no = CLK_CGU_NO(clk->flags);
+-	unsigned int reg_val,cgu,mask;
++	unsigned int reg_val,cgu,mask,parent_mask;
+ 	int ce,stop,busy;
+ 	unsigned long flags;
+ 	stop = cgu_clks[no].ce_busy_stop;
+@@ -321,6 +321,7 @@
+ 	ce = stop + 2;
+ 	mask = (1 << cgu_clks[no].div) - 1;
+ 
++	parent_mask = cgu_clks[no].sel == SELECTOR_2 ? (1U << 31) : (3U << 30);
+ 	for(i = 0;i < 4;i++) {
+ 		if(selector[cgu_clks[no].sel].route[i] == get_clk_id(parent)){
+ 			break;
+@@ -354,7 +355,7 @@
+ 
+ 	if(reg_val & (1 << stop))
+ 		cgu_clks[no].cache = cgu;
+-	else if((mask & reg_val) != i){
++	else if((reg_val ^ cgu) & (mask | parent_mask)){
+ 		cpm_outl(cgu, cgu_clks[no].off);
+ 		while(cpm_test_bit(busy,cgu_clks[no].off))
+ 			printk("wait stable.[%d][%s]\n",__LINE__,clk->name);
+diff --git a/arch/mips/xburst/soc-t23/common/clk/clk_cgu.c b/arch/mips/xburst/soc-t23/common/clk/clk_cgu.c
+--- a/arch/mips/xburst/soc-t23/common/clk/clk_cgu.c
++++ b/arch/mips/xburst/soc-t23/common/clk/clk_cgu.c
+@@ -321,7 +321,7 @@
+ {
+ 	int i,tmp;
+ 	int no = CLK_CGU_NO(clk->flags);
+-	unsigned int reg_val,cgu,mask;
++	unsigned int reg_val,cgu,mask,parent_mask;
+ 	int ce,stop,busy;
+ 	unsigned long flags;
+ 	stop = cgu_clks[no].ce_busy_stop;
+@@ -329,6 +329,7 @@
+ 	ce = stop + 2;
+ 	mask = (1 << cgu_clks[no].div) - 1;
+ 
++	parent_mask = cgu_clks[no].sel == SELECTOR_2 ? (1U << 31) : (3U << 30);
+ 	for(i = 0;i < 4;i++) {
+ 		if(selector[cgu_clks[no].sel].route[i] == get_clk_id(parent)){
+ 			break;
+@@ -362,7 +363,7 @@
+ 
+ 	if(reg_val & (1 << stop))
+ 		cgu_clks[no].cache = cgu;
+-	else if((mask & reg_val) != i){
++	else if((reg_val ^ cgu) & (mask | parent_mask)){
+ 		cpm_outl(cgu, cgu_clks[no].off);
+ 		while(cpm_test_bit(busy,cgu_clks[no].off))
+ 			printk("wait stable.[%d][%s]\n",__LINE__,clk->name);
+diff --git a/arch/mips/xburst/soc-t30/common/clk/clk_cgu.c b/arch/mips/xburst/soc-t30/common/clk/clk_cgu.c
+--- a/arch/mips/xburst/soc-t30/common/clk/clk_cgu.c
++++ b/arch/mips/xburst/soc-t30/common/clk/clk_cgu.c
+@@ -305,7 +305,7 @@
+ {
+ 	int i,tmp;
+ 	int no = CLK_CGU_NO(clk->flags);
+-	unsigned int reg_val,cgu,mask;
++	unsigned int reg_val,cgu,mask,parent_mask;
+ 	int ce,stop,busy;
+ 	unsigned long flags;
+ 	stop = cgu_clks[no].ce_busy_stop;
+@@ -313,6 +313,7 @@
+ 	ce = stop + 2;
+ 	mask = (1 << cgu_clks[no].div) - 1;
+ 
++	parent_mask = cgu_clks[no].sel == SELECTOR_2 ? (1U << 31) : (3U << 30);
+ 	for(i = 0;i < 4;i++) {
+ 		if(selector[cgu_clks[no].sel].route[i] == get_clk_id(parent)){
+ 			break;
+@@ -346,7 +347,7 @@
+ 
+ 	if(reg_val & (1 << stop))
+ 		cgu_clks[no].cache = cgu;
+-	else if((mask & reg_val) != i){
++	else if((reg_val ^ cgu) & (mask | parent_mask)){
+ 		cpm_outl(cgu, cgu_clks[no].off);
+ 		while(cpm_test_bit(busy,cgu_clks[no].off))
+ 			printk("wait stable.[%d][%s]\n",__LINE__,clk->name);
+-- 
+2.51.0

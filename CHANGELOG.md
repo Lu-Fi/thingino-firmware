@@ -4,7 +4,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
-- k7 sensor DTS (configs/sensors t20/t31/t41): the fixed sensor supplies (regulator-fixed without a driver, CONFIG_REGULATOR is
+- k7 sensor DTS (configs/sensors t20/t23/t31/t41): the fixed sensor supplies (regulator-fixed without a driver, CONFIG_REGULATOR is
   off in the k7 configs) are disabled, so fw_devlink no longer holds the sensor probe until its 10 s deferred-probe
   timeout (Lu-Fi/openimp#1316). Compile-checked (Wuuk T31 DT); device proof owed.
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin

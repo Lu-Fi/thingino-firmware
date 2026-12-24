@@ -1,0 +1,56 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ingenic_vpu/helix: bitstream wait fails the job on timeout (t23)
+
+On top of soc/t23 0001 and 0003.
+
+vpu_wait_bs_complete() reset the core on a timeout (end-of-frame and
+bitstream-full branch) and then went back to waiting for the same job.
+The reset core never raises that interrupt again, so a job that never
+completes made the caller wait forever, one mdelay per round, with no
+signal involved.  Now the timeout fails the job with -1 like
+vpu_wait_complete() does, and the bitstream chunk counter starts again
+at 0.  Beyond the vendor (the vendor retries); the 3.10.14 soc_vpu on
+aperto does the same since patch 0102.  Lu-Fi/openimp#1680.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -323,7 +323,6 @@
+ 	unsigned int bs_paddr;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_bs_restart:
+ 	/*
+ 	 * Lu-Fi/openimp#1612: uninterruptible and bounded by mdelay; on
+ 	 * -ERESTARTSYS the vendor fell through with a stale length.
+@@ -370,7 +369,13 @@
+ 			if (vpu_reset(dev) < 0) {
+ 				dev_warn(dev, "vpu reset failed\n");
+ 			}
+-			goto hard_vpu_wait_bs_restart;
++			/*
++			 * Lu-Fi/openimp#1680: fail the job like vpu_wait_complete();
++			 * the vendor waited again for an interrupt the reset core
++			 * never raises, so the wait never returned.
++			 */
++			bs_cnt = 0;
++			return -1;
+ 		}
+ 		cnode->output_len = vpu->bslen;
+ 		cnode->status = vpu->status;
+@@ -425,7 +430,13 @@
+ 			if (vpu_reset(dev) < 0) {
+ 				dev_warn(dev, "vpu reset failed\n");
+ 			}
+-			goto hard_vpu_wait_bs_restart;
++			/*
++			 * Lu-Fi/openimp#1680: fail the job like vpu_wait_complete();
++			 * the vendor waited again for an interrupt the reset core
++			 * never raises, so the wait never returned.
++			 */
++			bs_cnt = 0;
++			return -1;
+ 		}
+ 		cnode->output_len = vpu->bslen;
+ 		cnode->status = vpu->status;

@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T23 kernel 4.4.94: the Helix bitstream wait (vpu_wait_bs_complete) fails
+  the job with -1 after a timeout instead of resetting the core and waiting
+  again for an interrupt the reset core never raises (soc/t23 patch 0004,
+  Lu-Fi/openimp#1680, beyond vendor). A job that never completed kept the
+  streamer in the kernel for good. Same as vpu_wait_complete() and the
+  3.10.14 aperto patch 0102.
 - T23/T32 kernel 4.4.94 and T32/T33 kernel 5.15.170: the ingenic_vpu
   (Helix/Radix) job waits and the channel/VPU request waits no longer
   restart on -ERESTARTSYS (soc/t23 patch 0003, soc/t32 patch 0005,

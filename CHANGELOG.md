@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- openimp / open-tx-isp on kernel 7.x: both pins move to the current next
+  commits (openimp 5384084e46ae, open-tx-isp 6d222a01c43e). The 7.x
+  OpenIMP pin was from 2026-11-23, 738 commits behind next (no T10/T20
+  push-model encoder path, older AE speed and exposure-limit handling), so
+  7.x test rounds measured an old stack. The 3.10 release-candidate pins
+  are unchanged.
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.

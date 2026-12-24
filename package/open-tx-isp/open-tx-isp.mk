@@ -64,9 +64,10 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS += \
 # 3.10.14/sensor-src/include}. Thingino's SDK override merged those trees under
 # common/, so recreate the old paths as symlinks. The T10 driver is a thin
 # wrapper over the T20 SDK sources (driver/t20/sdk) but compiles them against
-# its own headers, so it needs both isp/t10 and isp/t20. Other families are
-# self-contained and do not reference external/.
-ifneq ($(filter t10 t20,$(SOC_FAMILY)),)
+# its own headers, so it needs both isp/t10 and isp/t20. T30 takes only
+# isp_config_seq.h from isp/t30/apical-isp (Lu-Fi/openimp#1939). Other
+# families are self-contained and do not reference external/.
+ifneq ($(filter t10 t20 t30,$(SOC_FAMILY)),)
 OPEN_TX_ISP_SDK_DIR = $(firstword $(wildcard $(BUILD_DIR)/ingenic-sdk-*))
 define OPEN_TX_ISP_SDK_COMPAT_TREE
 	mkdir -p $(@D)/external/ingenic-sdk/3.10.14/isp \

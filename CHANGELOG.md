@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- linux 3.10.14 (patch 0118): the Radix (H.265, t30/t32) job wait no longer restarts on -ERESTARTSYS; it is one
+  killable wait bounded by the job timeout like Helix and nVPU (0097/0102), so a killed streamer with a hung Radix
+  job leaves the kernel (Lu-Fi/openimp#1612, found by the cross-SoC check of #1680).
 - rootfs_script: a user overlay etc/hostname now only sets the rootfs /etc/hostname and /etc/hosts; os-release keeps
   the generated ing-<model> name, so S04hostname treats the overlay name as custom and no longer appends -xxxx
   (Lu-Fi/openimp#1571).

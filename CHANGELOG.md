@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- linux 3.10.14 soc/t32 0015, soc/t33 0012: the vendor soc_vpu waits (radix / helix job waits, free channel and free
+  VPU waits) are killable and no longer restart on -ERESTARTSYS, which spun in the kernel while a signal stayed pending
+  (a killed streamer with a job that cannot finish: unkillable, one CPU at 100 %); a fatal signal stops the core and
+  returns -EINTR. T33: the radix IVDC timeout interrupt soft-resets the IVDC and wakes the waiter like the T32 SDK
+  2.1.0 tree (Lu-Fi/openimp#1612 D-1 / D-5, #2172). Compile-checked on both vendor trees; device proof owed.
 - rootfs_script: a user overlay etc/hostname now only sets the rootfs /etc/hostname and /etc/hosts; os-release keeps
   the generated ing-<model> name, so S04hostname treats the overlay name as custom and no longer appends -xxxx
   (Lu-Fi/openimp#1571).

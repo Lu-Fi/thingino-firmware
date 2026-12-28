@@ -340,6 +340,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel 4.4.94: OSD and privacy mask regions of the IPU reach the last
+  column and row of the picture; an empty region draws nothing instead of
+  100x100 pixels (soc/t41 patch 0010; Lu-Fi/openimp#2451).
 - T41 kernel 4.4.94: MSC0 / MSC1 clock mux table with VPLL (select 2) and EXCLK
   (select 3), so the card identification clock comes from the 24 MHz crystal;
   the IVDC gate has its real parent (soc/t41 patch 0009; Lu-Fi/openimp#2165).

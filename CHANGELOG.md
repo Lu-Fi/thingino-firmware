@@ -340,6 +340,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel 4.4.94: a Helix error interrupt ends the JPEG job at once instead
+  of after its timeout, and does not switch off IVDC JPEG until the next open;
+  soc_vpu only accepts its own node pointers from userspace (soc/t41 patches
+  0007, 0008; Lu-Fi/openimp#2164).
 - T41 kernel: review follow-up to the Helix hung-job fix (linux 4.4.94
   soc/t41 patch 0006, Lu-Fi/openimp#1278, #1320). Stop ack bound 200 ms (was
   20 ms; vendor about 655 ms), longest ack in `helix.stop_ack_max_us`;

@@ -1,0 +1,278 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag: free-page poison in DRAM, poisoned large kmalloc caches, thread_info scan of all tasks (Lu-Fi/openimp#1083)
+
+Diagnostics only (CONFIG_JZ_DIAG_POISON / CONFIG_JZ_DIAG_STACKGUARD),
+kernel 3.10, never for release images. Applies on top of 0119.
+
+The checks of 0118/0119 only see the running task. This one looks for the
+writer:
+
+- JZ_DIAG_POISON: MIPS uses the PAGE_POISONING form of DEBUG_PAGEALLOC. The
+  pattern is written back to DRAM and the check reads DRAM, so a DMA engine
+  that writes a freed page is seen too. A changed page prints its physical
+  address and up to 512 bytes and panics (stock only logs).
+- kmalloc-2048/-4096/-8192 get SLAB_DEBUG_FREE | RED_ZONE | POISON. The 3.10
+  command line cannot do that: it takes one cache name, and the kmalloc
+  caches have no name yet when their flags are set.
+- JZ_DIAG_STACKGUARD: every tick the thread_info of every task is checked
+  (task pointer, cpu, preempt_count, addr_limit, canary). A bad one prints
+  the 64 words in front of the block, the block itself and the flags of the
+  page before it, then panics. This finds a sleeping victim within 10 ms.
+- The last 32 USB bulk-IN buffers (physical address, length, age) are
+  printed with every report; the first 16 also go to the boot log.
+- A damaged slab object panics after its SLUB report, so the record keeps it.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -176,6 +176,17 @@
+ 	  timeout - 18 s, panic with a show_state() task dump.
+ 	  Diagnostics builds only, never release images.
+ 
++config JZ_DIAG_POISON
++	depends on JZ_DIAG_STACKGUARD && DEBUG_PAGEALLOC && SLUB_DEBUG && DMA_NONCOHERENT
++	bool "panic when a free page or a freed large kmalloc object was written (diagnostics)"
++	default n
++	help
++	  Debug kernel for Lu-Fi/openimp#1083. Every free page holds the
++	  0xaa pattern of DEBUG_PAGEALLOC, written through to DRAM; a page
++	  that comes back changed prints its physical address and data and
++	  panics. kmalloc-2048, -4096 and -8192 get free checks, red zones
++	  and poison. Diagnostics builds only, never release images.
++
+ config JZ_DIAG_RSTDIAG
+ 	depends on MACH_XBURST
+ 	bool "built-in reset-cause recorder in a reset-surviving DRAM window (diagnostics)"
+--- a/arch/mips/xburst/common/diag_stackguard.c
++++ b/arch/mips/xburst/common/diag_stackguard.c
+@@ -287,10 +287,94 @@
+ 	.release	= single_release,
+ };
+ 
++#ifdef CONFIG_JZ_DIAG_POISON
++/* ---- 0120: last 32 submitted bulk-IN buffers ---- */
++static struct { unsigned long phys, len, when; } sg_urb[32];
++static unsigned int sg_urb_n;
++
++void diag_urb_note(void *buf, unsigned int len)
++{
++	unsigned int i = sg_urb_n++;
++
++	/* the first ones also go to the boot log: they stay allocated for long */
++	if (i < 16)
++		printk(KERN_INFO SG "bulk-in buffer phys %08lx+%#x\n", (unsigned long)virt_to_phys(buf), len);
++	i %= ARRAY_SIZE(sg_urb);
++	sg_urb[i].phys = virt_to_phys(buf);
++	sg_urb[i].len = len;
++	sg_urb[i].when = jiffies;
++}
++
++void diag_urb_dump(void)
++{
++	unsigned int i, n = sg_urb_n;
++
++	printk(KERN_EMERG SG "last bulk-in buffers of %u (phys+len, ticks ago), now %lu\n", n, jiffies);
++	for (i = 1; i <= ARRAY_SIZE(sg_urb) && i <= n; i++) {
++		unsigned int k = (n - i) % ARRAY_SIZE(sg_urb);
++
++		printk(KERN_EMERG SG " %08lx+%#lx %lu\n", sg_urb[k].phys, sg_urb[k].len, jiffies - sg_urb[k].when);
++	}
++}
++#endif
++
++/* ---- 0120: thread_info of all tasks, every tick ---- */
++static struct timer_list sg_scan_timer;
++static unsigned long sg_scan_before[64], sg_scan_ti[32];
++
++static const char *sg_scan_bad(struct task_struct *p, struct thread_info *ti)
++{
++	unsigned int pc = ti->preempt_count;
++
++	if (ti->task != p)
++		return "task pointer";
++	if (ti->cpu)
++		return "cpu";
++	/* not running: the depth at schedule() plus PREEMPT_ACTIVE */
++	if (p == current ? (pc & 0xe8000000) != 0 : (pc & ~(PREEMPT_ACTIVE | 7)) != 0)
++		return "preempt_count";
++	if (ti->addr_limit.seg != KERNEL_DS.seg && ti->addr_limit.seg != USER_DS.seg)
++		return "addr_limit";
++	if (*(unsigned long *)(ti + 1) != STACK_END_MAGIC)
++		return "canary";
++	return NULL;
++}
++
++static void sg_scan(unsigned long data)
++{
++	struct task_struct *g, *p;
++
++	rcu_read_lock();
++	do_each_thread(g, p) {
++		struct thread_info *ti = task_thread_info(p);
++		const char *why = sg_scan_bad(p, ti);
++		struct page *pg;
++
++		if (likely(!why))
++			continue;
++		memcpy(sg_scan_before, (unsigned long *)ti - 64, sizeof(sg_scan_before));
++		memcpy(sg_scan_ti, ti, sizeof(sg_scan_ti));
++		pg = virt_to_page((void *)((unsigned long)ti - 1));
++		printk(KERN_EMERG SG "scan: %s/%d state %#lx flags %#x: bad %s, ti %p phys %08lx, current %s/%d\n",
++		       p->comm, p->pid, p->state, p->flags, why, ti,
++		       (unsigned long)virt_to_phys(ti), current->comm, current->pid);
++		printk(KERN_EMERG SG "scan: page before: flags %#lx count %d private %#lx slab %d buddy %d\n",
++		       pg->flags, page_count(pg), page_private(pg), PageSlab(pg), PageBuddy(pg));
++		sg_words("64 words before the block", sg_scan_before, 64);
++		sg_words("block", sg_scan_ti, 32);
++		diag_urb_dump();
++		panic("diag_stackguard: scan: thread_info of %s/%d overwritten (%s)", p->comm, p->pid, why);
++	} while_each_thread(g, p);
++	rcu_read_unlock();
++	mod_timer(&sg_scan_timer, jiffies + 1);
++}
++
+ static int __init diag_stackguard_init(void)
+ {
++	setup_timer(&sg_scan_timer, sg_scan, 0);
++	mod_timer(&sg_scan_timer, jiffies + 1);
+ 	proc_create("diag_stackmin", 0444, NULL, &stackmin_fops);
+-	printk(KERN_INFO SG "armed (softirq/hardirq preempt_count + canary panic, /proc/diag_stackmin)\n");
++	printk(KERN_INFO SG "armed (softirq/hardirq preempt_count + canary panic, all-task scan, /proc/diag_stackmin)\n");
+ 	return 0;
+ }
+ late_initcall(diag_stackguard_init);
+--- a/drivers/usb/core/urb.c
++++ b/drivers/usb/core/urb.c
+@@ -7,6 +7,7 @@
+ #include <linux/usb.h>
+ #include <linux/wait.h>
+ #include <linux/usb/hcd.h>
++#include <linux/diag_stackguard.h>
+ 
+ #define to_urb(d) container_of(d, struct urb, kref)
+ 
+@@ -524,6 +525,8 @@
+ 		}
+ 	}
+ 
++	if (!is_out && xfertype == USB_ENDPOINT_XFER_BULK)
++		diag_urb_note(urb->transfer_buffer, urb->transfer_buffer_length);
+ 	return usb_hcd_submit_urb(urb, mem_flags);
+ }
+ EXPORT_SYMBOL_GPL(usb_submit_urb);
+--- a/include/linux/diag_stackguard.h
++++ b/include/linux/diag_stackguard.h
+@@ -46,4 +46,13 @@
+ void __noreturn diag_stackguard_exit_atomic(struct task_struct *tsk);
+ #endif
+ 
++/* 0120: the last USB receive buffers, to compare with a damaged address */
++#ifdef CONFIG_JZ_DIAG_POISON
++void diag_urb_note(void *buf, unsigned int len);
++void diag_urb_dump(void);
++#else
++static inline void diag_urb_note(void *buf, unsigned int len) {}
++static inline void diag_urb_dump(void) {}
++#endif
++
+ #endif
+--- a/mm/debug-pagealloc.c
++++ b/mm/debug-pagealloc.c
+@@ -5,6 +5,14 @@
+ #include <linux/page-debug-flags.h>
+ #include <linux/poison.h>
+ #include <linux/ratelimit.h>
++#ifdef CONFIG_JZ_DIAG_POISON
++#include <asm/io.h>
++#include <linux/diag_stackguard.h>
++/* DMA behind the cache: the pattern must be in DRAM, the check must read DRAM */
++#define diag_poison_sync(a)	dma_cache_wback_inv((unsigned long)(a), PAGE_SIZE)
++#else
++#define diag_poison_sync(a)	do { } while (0)
++#endif
+ 
+ static inline void set_page_poison(struct page *page)
+ {
+@@ -27,6 +35,7 @@
+ 
+ 	set_page_poison(page);
+ 	memset(addr, PAGE_POISON, PAGE_SIZE);
++	diag_poison_sync(addr);
+ 	kunmap_atomic(addr);
+ }
+ 
+@@ -67,6 +76,18 @@
+ 	else
+ 		printk(KERN_ERR "pagealloc: memory corruption\n");
+ 
++#ifdef CONFIG_JZ_DIAG_POISON
++	/* a free page was written: address and data, then the reset record */
++	printk(KERN_EMERG "diag_poison: free page phys %08lx written, +0x%lx..+0x%lx, jiffies %lu\n",
++	       __pa(mem), (unsigned long)(start - mem),
++	       (unsigned long)(end - mem), jiffies);
++	print_hex_dump(KERN_EMERG, "", DUMP_PREFIX_ADDRESS, 16, 4,
++		       (void *)((unsigned long)start & ~15UL),
++		       min_t(size_t, 512, (end - (unsigned char *)((unsigned long)start & ~15UL) + 16) & ~15UL), 0);
++	diag_urb_dump();
++	panic("diag_poison: free page phys %08lx written at +0x%lx",
++	      __pa(mem), (unsigned long)(start - mem));
++#endif
+ 	print_hex_dump(KERN_ERR, "", DUMP_PREFIX_ADDRESS, 16, 1, start,
+ 			end - start + 1, 1);
+ 	dump_stack();
+@@ -80,6 +101,7 @@
+ 		return;
+ 
+ 	addr = kmap_atomic(page);
++	diag_poison_sync(addr);
+ 	check_poison_mem(addr, PAGE_SIZE);
+ 	clear_page_poison(page);
+ 	kunmap_atomic(addr);
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -17,6 +17,7 @@
+ #include <linux/bitops.h>
+ #include <linux/slab.h>
+ #include "slab.h"
++#include <linux/diag_stackguard.h>
+ #include <linux/proc_fs.h>
+ #include <linux/notifier.h>
+ #include <linux/seq_file.h>
+@@ -611,6 +612,10 @@
+ 		print_section("Padding ", p + off, s->size - off);
+ 
+ 	dump_stack();
++#ifdef CONFIG_JZ_DIAG_POISON
++	diag_urb_dump();
++	panic("diag_poison: slab %s object phys %08lx damaged", s->name, __pa(p));
++#endif
+ }
+ 
+ static void object_err(struct kmem_cache *s, struct page *page,
+@@ -631,6 +636,10 @@
+ 	slab_bug(s, "%s", buf);
+ 	print_page_info(page);
+ 	dump_stack();
++#ifdef CONFIG_JZ_DIAG_POISON
++	diag_urb_dump();
++	panic("diag_poison: slab %s page phys %08lx: %s", s->name, __pa(page_address(page)), buf);
++#endif
+ }
+ 
+ static void init_object(struct kmem_cache *s, void *object, u8 val)
+@@ -1205,6 +1214,14 @@
+ 		!strncmp(slub_debug_slabs, name, strlen(slub_debug_slabs))))
+ 		flags |= slub_debug;
+ 
++#ifdef CONFIG_JZ_DIAG_POISON
++	/*
++	 * Only the big kmalloc caches (USB, network, driver buffers). The 3.10
++	 * command line takes one name, and these caches have none yet here.
++	 */
++	if (!ctor && (object_size == 2048 || object_size == 4096 || object_size == 8192))
++		flags |= SLAB_DEBUG_FREE | SLAB_RED_ZONE | SLAB_POISON;
++#endif
+ 	return flags;
+ }
+ #else

@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Search for the writer behind the T21 resets (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel
+  patch 0120 on top of 0119 and `BR2_THINGINO_DIAG_POISON`. Free pages hold a pattern in DRAM and a changed one panics
+  with its physical address and data; kmalloc-2048/-4096/-8192 get SLUB free checks, red zones and poison; with
+  `BR2_THINGINO_DIAG_STACKGUARD` the thread_info of every task is checked each tick; reports list the last USB receive
+  buffers. `struct page` grows by one word: every module must come from the same build (vermagic does not show it).
 - Dead-task diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0119 on top of
   0118. With `BR2_THINGINO_DIAG_STACKGUARD`: schedule() returning in a TASK_DEAD task in do_exit() (the 2026-12-12
   PC420 dead-task spin, silent with CONFIG_BUG=n), a TASK_DEAD task entering __schedule() with PREEMPT_ACTIVE, an

@@ -622,6 +622,17 @@ config BR2_THINGINO_DIAG_STACKGUARD
 	  panics with a show_state() dump before the hardware bite. RCU
 	  stall timeout 21 s. Never for release images.
 
+config BR2_THINGINO_DIAG_POISON
+	bool "Panic when a free page or a freed large kmalloc object was written"
+	depends on BR2_THINGINO_DIAG_STACKGUARD
+	help
+	  Kernel option JZ_DIAG_POISON (kernel patch 0120,
+	  Lu-Fi/openimp#1083): free pages and freed kmalloc-2048/-4096/
+	  -8192 objects hold a pattern in DRAM; a page that comes back
+	  changed prints its physical address and data and panics. Slower
+	  (every page is written and read once more). Never for release
+	  images.
+
 config BR2_THINGINO_DIAG_RSTDIAG
 	bool "Built-in rstdiag record (kernel log tail at panic, every boot)"
 	depends on KERNEL_VERSION_3

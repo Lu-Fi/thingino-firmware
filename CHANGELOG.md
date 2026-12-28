@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel 4.4.94: MSC0 / MSC1 clock mux table with VPLL (select 2) and EXCLK
+  (select 3), so the card identification clock comes from the 24 MHz crystal;
+  the IVDC gate has its real parent (soc/t41 patch 0009; Lu-Fi/openimp#2165).
 - T41 kernel 4.4.94: a Helix error interrupt ends the JPEG job at once instead
   of after its timeout, and does not switch off IVDC JPEG until the next open;
   soc_vpu only accepts its own node pointers from userspace (soc/t41 patches

@@ -340,6 +340,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T40 kernel 4.4.94: the cache flush ioctls of ipu, dbox and i2d check address
+  and length instead of an oops or BUG; an ordinary signal no longer fails an
+  IPU op (soc/t40 patches 0002, 0003; Lu-Fi/openimp#2139).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

@@ -1,0 +1,36 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: killable op wait (t40)
+
+Any signal to the caller failed the op.  Wait killable (the 2 s limit stays);
+the driver already stops the engine on a fatal signal and on a timeout.
+Clear the completion before each start, so a late interrupt of an earlier op
+does not end this one.
+
+Lu-Fi/openimp#2139.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -842,6 +842,8 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ 	}
+ 
+ 	__clear_ipu_out_end();
++	/* nothing of an earlier op ends this one: the engine was reset above */
++	reinit_completion(&ipu->done_ipu);
+ 	__ipu_enable_irq();
+ 
+ 	ipu_reg_write(ipu, IPU_REG_CTRL, 0xffffffff);
+@@ -855,9 +857,9 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ #endif
+ 	IPU_DEBUG("ipu_start\n");
+ 
+-	ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
++	/* an ordinary signal does not end the op; the wait stays bounded */
++	ret = wait_for_completion_killable_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
+ 	if (ret < 0) {
+-		printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
+ 		__ipu_disable_irq();
+ 		__stop_ipu();
+ 		ret = 100;

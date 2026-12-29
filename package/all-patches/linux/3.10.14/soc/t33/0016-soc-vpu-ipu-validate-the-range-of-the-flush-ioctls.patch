@@ -1,0 +1,133 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu, ipu: validate the range of the cache flush ioctls
+
+IOCTL_CHANNEL_FLUSH_CACHE and IOCTL_IPU_BUF_FLUSH_CACHE handed the address
+and length of the caller to dma_cache_sync(), like the rmem ioctl did: an
+unmapped or kernel address is an oops, a direction of 3 or above (soc_vpu)
+ends in BUG().  Same rule as in rmem.c now.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -1009,6 +1009,36 @@ err_cmd:
+ 	return ret;
+ }
+ 
++/*
++ * The cache instructions run on the caller's address; a hole, a PROT_NONE
++ * mapping or a kernel address faults in kernel mode without a fixup.  Shorten
++ * *len to the accessible mappings that follow start contiguously; -EFAULT if
++ * start is not mapped.  Same rule as RMEM_CMD_FLUSH_CACHE.
++ */
++static long ipu_user_range(unsigned long start, unsigned long *len)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long addr = start, end = start + *len;
++
++	if (end < start || end > TASK_SIZE || !mm)
++		return -EFAULT;
++	down_read(&mm->mmap_sem);
++	while (addr < end) {
++		vma = find_vma(mm, addr);
++		if (!vma || vma->vm_start > addr || !(vma->vm_flags & (VM_READ | VM_WRITE)))
++			break;
++		addr = vma->vm_end;
++	}
++	up_read(&mm->mmap_sem);
++	if (addr == start)
++		return -EFAULT;
++	if (addr < end)
++		*len = addr - start;
++
++	return 0;
++}
++
+ long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+ 	int ret = 0;
+@@ -1061,6 +1091,8 @@ long ipu_ioctl(struct file *filp, unsign
+ 		case IOCTL_IPU_BUF_FLUSH_CACHE:
+ 			{
+ 				struct ipu_flush_cache_para fc;
++				unsigned long len;
++
+ 				if (copy_from_user(&fc, (void *)arg, sizeof(fc))) {
+ 					dev_err(ipu->dev, "copy_from_user error!!!\n");
+ 					ret = -EFAULT;
+@@ -1069,7 +1101,13 @@ long ipu_ioctl(struct file *filp, unsign
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+ 				//dma_cache_sync(NULL, fc.addr, fc.size, DMA_BIDIRECTIONAL);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
++				len = fc.size;
++				if (!len)
++					break;
++				ret = ipu_user_range((unsigned long)fc.addr, &len);
++				if (ret)
++					break;
++				dma_cache_sync(NULL, fc.addr, len, DMA_TO_DEVICE);
+ 			}
+ 			break;
+ 		default:
+--- a/drivers/video/soc_vpu/soc_vpu.c
++++ b/drivers/video/soc_vpu/soc_vpu.c
+@@ -933,15 +933,55 @@ err_copy_from_user:
+ 	return ret;
+ }
+ 
++/*
++ * The cache instructions run on the caller's address; a hole, a PROT_NONE
++ * mapping or a kernel address faults in kernel mode without a fixup.  Shorten
++ * *len to the accessible mappings that follow start contiguously; -EFAULT if
++ * start is not mapped.  Same rule as RMEM_CMD_FLUSH_CACHE.
++ */
++static long soc_vpu_user_range(unsigned long start, unsigned long *len)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long addr = start, end = start + *len;
++
++	if (end < start || end > TASK_SIZE || !mm)
++		return -EFAULT;
++	down_read(&mm->mmap_sem);
++	while (addr < end) {
++		vma = find_vma(mm, addr);
++		if (!vma || vma->vm_start > addr || !(vma->vm_flags & (VM_READ | VM_WRITE)))
++			break;
++		addr = vma->vm_end;
++	}
++	up_read(&mm->mmap_sem);
++	if (addr == start)
++		return -EFAULT;
++	if (addr < end)
++		*len = addr - start;
++
++	return 0;
++}
++
+ static long soc_channel_flush_cache(struct soc_channel *sc, long usr_arg)
+ {
+ 	struct flush_cache_info info;
++	unsigned long len;
+ 	long ret = 0;
+ 	if (copy_from_user(&info, (void *)usr_arg, sizeof(info))) {
+ 		return -EFAULT;
+ 	}
+ 
+-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
++	/* dma_cache_sync() ends in BUG() for any other direction */
++	if (!valid_dma_direction(info.dir))
++		return -EINVAL;
++	len = info.len;
++	if (!len)
++		return 0;
++	if ((ret = soc_vpu_user_range((unsigned long)info.addr, &len)) < 0)
++		return ret;
++
++	dma_cache_sync(NULL, (void *)info.addr, len, info.dir);
+ 	dev_dbg(sc->mdev.this_device, "[%d:%d] flush cache\n", current->tgid, current->pid);
+ 
+ 	return ret;

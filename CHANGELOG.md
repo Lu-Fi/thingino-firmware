@@ -340,6 +340,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel 4.4.94: a killed streamer leaves every VPU wait at once (free
+  channel, free VPU, Helix and Radix job), a hung job is stopped 100 ms after
+  the kill (soc/t41 patch 0011; Lu-Fi/openimp#1612, #1680).
+- T41 kernel 4.4.94: the cache flush ioctls of soc_vpu, ipu, dbox and i2d
+  check address, length and direction instead of an oops or BUG; closing a
+  second file no longer gives a running VPU away; an IPU op that is killed or
+  times out stops the engine (soc/t41 patches 0012-0014; Lu-Fi/openimp#2139,
+  #2172).
 - T41 kernel 4.4.94: OSD and privacy mask regions of the IPU reach the last
   column and row of the picture; an empty region draws nothing instead of
   100x100 pixels (soc/t41 patch 0010; Lu-Fi/openimp#2451).

@@ -1,0 +1,61 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: killable op wait, stop the engine when an op does not finish
+
+The op wait was interruptible: any signal to the caller failed the op, and
+the ioctl was restarted or returned EINTR while the engine still used the
+buffers.  After a timeout the engine kept running as well, and its late
+interrupt ended the next op at once.
+
+Wait killable (the 2 s limit stays).  On a fatal signal and on a timeout mask
+the interrupt and reset the engine; clear the completion before each start.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -874,6 +874,14 @@ static int ipu_dump_info(struct jz_ipu *
+ 	return ret;
+ }
+ 
++/* end an op that did not finish: no late interrupt, no further bus access */
++static void ipu_stop(struct jz_ipu *ipu)
++{
++	__ipu_disable_irq();
++	__reset_ipu();
++	synchronize_irq(ipu->irq);
++}
++
+ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ {
+ 	int ret = 0;
+@@ -967,6 +975,8 @@ static int ipu_start(struct jz_ipu *ipu,
+ 	}
+ 
+ 	__clear_ipu_out_end();
++	/* nothing of an earlier op ends this one: the engine was reset above */
++	INIT_COMPLETION(ipu->done_ipu);
+ 	__ipu_enable_irq();
+ 
+ 	ipu_reg_write(ipu, IPU_REG_CTRL, 0xffffffff);
+@@ -980,14 +990,17 @@ static int ipu_start(struct jz_ipu *ipu,
+ #endif
+ 	IPU_DEBUG("ipu_start\n");
+ 
+-	ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
++	/* an ordinary signal does not end the op; the wait stays bounded */
++	ret = wait_for_completion_killable_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
+ 	if (ret < 0) {
+-		printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
++		/* fatal signal: the engine still writes to the caller's buffers */
++		ipu_stop(ipu);
+ 		goto err_ipu_wait_for_done;
+ 	} else if (ret == 0 ) {
+ 		ret = -1;
+-		printk("ipu: done_ipu wait_for_completion_interruptible_timeout timeout %d\n", ret);
++		printk("ipu: done_ipu wait timeout %d\n", ret);
+ 		ipu_dump_info(ipu);
++		ipu_stop(ipu);
+ 		goto err_ipu_wait_for_done;
+ 	} else {
+ 		;

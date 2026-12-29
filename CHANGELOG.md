@@ -340,6 +340,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T10-T31 kernel 3.10.14: the cache flush ioctls of soc_vpu and ipu check
+  address, length and direction instead of an oops or BUG (patch 0125;
+  Lu-Fi/openimp#2139).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

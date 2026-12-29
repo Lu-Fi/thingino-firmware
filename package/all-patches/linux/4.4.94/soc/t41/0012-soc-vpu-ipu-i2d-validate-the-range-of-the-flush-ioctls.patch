@@ -114,7 +114,7 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
 + */
 +static inline long ingenic_user_flush(unsigned long start, unsigned long len, int dir)
 +{
-+	const struct cpuinfo_mips *c = &boot_cpu_data;
++	const struct cpuinfo_mips *c = &cpu_data[0];
 +	unsigned long l1 = c->dcache.sets * c->dcache.ways * c->dcache.linesz;
 +	unsigned long l2 = c->scache.sets * c->scache.ways * c->scache.linesz;
 +	unsigned long whole = max(l1, l2);

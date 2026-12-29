@@ -1,0 +1,75 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] i2d: validate the range of the cache flush ioctl (t32)
+
+IOCTL_I2D_BUF_FLUSH_CACHE handed the address and length of the caller to
+dma_cache_sync(), as the ipu ioctl did before 0019: length 0 ends in BUG(), an
+unmapped or kernel address is an oops.  Same rule as in rmem.c now.
+
+Lu-Fi/openimp#2139.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_i2d/ingenic_i2d.c
++++ b/drivers/video/ingenic_i2d/ingenic_i2d.c
+@@ -397,6 +397,36 @@ void i2dgettimee(int64_t *ptime)
+ }
+ 
+ 
++/*
++ * The cache instructions run on the caller's address; a hole, a PROT_NONE
++ * mapping or a kernel address faults in kernel mode without a fixup.  Shorten
++ * *len to the accessible mappings that follow start contiguously; -EFAULT if
++ * start is not mapped.  Same rule as RMEM_CMD_FLUSH_CACHE.
++ */
++static long i2d_user_range(unsigned long start, unsigned long *len)
++{
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long addr = start, end = start + *len;
++
++	if (end < start || end > TASK_SIZE || !mm)
++		return -EFAULT;
++	down_read(&mm->mmap_sem);
++	while (addr < end) {
++		vma = find_vma(mm, addr);
++		if (!vma || vma->vm_start > addr || !(vma->vm_flags & (VM_READ | VM_WRITE)))
++			break;
++		addr = vma->vm_end;
++	}
++	up_read(&mm->mmap_sem);
++	if (addr == start)
++		return -EFAULT;
++	if (addr < end)
++		*len = addr - start;
++
++	return 0;
++}
++
+ static long i2d_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+ 	int ret = 0;
+@@ -437,6 +467,8 @@ static long i2d_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 		case IOCTL_I2D_BUF_FLUSH_CACHE:
+ 			{
+ 				struct i2d_flush_cache_para fc;
++				unsigned long len;
++
+ 				if (copy_from_user(&fc, (void *)arg, sizeof(fc))) {
+ 					dev_err(i2d->dev, "copy_from_user error!!!\n");
+ 					ret = -EFAULT;
+@@ -444,7 +476,13 @@ static long i2d_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 				}
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_BIDIRECTIONAL);
++				len = fc.size;
++				if (!len)
++					break;
++				ret = i2d_user_range((unsigned long)fc.addr, &len);
++				if (ret)
++					break;
++				dma_cache_sync(NULL, fc.addr, len, DMA_BIDIRECTIONAL);
+ 			}
+ 			break;
+ 		default:

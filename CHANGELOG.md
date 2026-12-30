@@ -11,8 +11,8 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 - T41 kernel 4.4.94: the cache flush ioctls of soc_vpu, ipu, dbox and i2d
   check address, length and direction instead of an oops or BUG; whole-cache
   flushes pass unchanged. Closing a second file no longer gives a running VPU
-  away; an IPU op that is killed or times out stops the engine (soc/t41
-  patches 0012-0014; Lu-Fi/openimp#2139, #2172).
+  away; a signal no longer ends a running IPU op (soc/t41 patches 0012-0014;
+  Lu-Fi/openimp#2139, #2172, #2639).
 - T41 kernel 4.4.94: OSD and privacy mask regions of the IPU reach the last
   column and row of the picture; an empty region draws nothing instead of
   100x100 pixels (soc/t41 patch 0010; Lu-Fi/openimp#2451).

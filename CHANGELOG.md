@@ -371,6 +371,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 - T10-T31 kernel 3.10.14: a signal no longer ends a started IPU op (patch
   0126). The restarted ioctl wrote STOP and RESET into the running op, which
   hung a T31 camera until the watchdog reset it (Lu-Fi/openimp#2640).
+- T21 kernel 3.10.14: the last-panic record works on boards without a 32 kHz
+  crystal (patch 0127). The RTC clock comes from EXCLK there; before, no record
+  was ever written on the PC420 (Lu-Fi/openimp#1083).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

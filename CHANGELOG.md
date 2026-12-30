@@ -12,6 +12,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   revision is now polled (two equal valid reads, `rev_poll_ms`, default 20 ms,
   0 = single vendor read), kept per sensor, and the set is written with
   read-back and one retry. Host test: package/ingenic-sdk/tests/sc5336-t41-revision.sh.
+- T21 kernel 3.10.14: the last-panic record works on boards without a 32 kHz
+  crystal (patch 0127). The RTC clock comes from EXCLK there; before, no record
+  was ever written on the PC420 (Lu-Fi/openimp#1083).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

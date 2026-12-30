@@ -1,0 +1,67 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag_lastpanic: T21 boards without a 32 kHz crystal keep a record
+
+On the PC420 the RTC clock stands still: RTCSR does not count, RTCCR.WRDY
+never returns after the unlock and no record reaches RTCSAR. Every kernel
+restart so far left "record none (rtc not writable ...)".
+
+Select the divided EXCLK as the RTC clock (RTCCR.SELEXC, writable at any
+time) when the boot-time clear of RTCSAR fails, and try the clear again. Do
+the clear on every boot, so that an RTC that cannot be written shows up at
+boot and not at the panic.
+
+Checked on the board with devmem: after SELEXC = 1 WRDY returns, RTCSR counts,
+RTCSAR takes a word and keeps it over the reset. T21 only; other SoCs keep
+their clock.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/arch/mips/xburst/common/diag_lastpanic.c
++++ b/arch/mips/xburst/common/diag_lastpanic.c
+@@ -78,6 +78,9 @@
+ 
+ #define RTCCR_WRDY	(1 << 7)
+ #define RTCCR_AE	(1 << 2)
++#define RTCCR_SELEXC	(1 << 1)	/* RTC clock = divided EXCLK */
++#define D_OPCR		0x10000024
++#define OPCR_ERCS	(1 << 2)	/* must be 0 for SELEXC */
+ #define WENR_WEN	(1u << 31)
+ 
+ #define W_RESTART	(1u << 27)
+@@ -274,6 +277,22 @@
+ 	return -1;
+ }
+ 
++/*
++ * T21 board without a 32 kHz crystal: RTCSR stands still, no write ends.
++ * SELEXC is the one RTC bit that needs no unlock and no RTC clock; every
++ * reset clears it, RTCSAR stays.
++ */
++static int rtc_use_exclk(void)
++{
++#ifdef CONFIG_SOC_T21
++	if (!(DREG(D_OPCR) & OPCR_ERCS)) {
++		DREG(D_RTCCR) = DREG(D_RTCCR) | RTCCR_SELEXC;
++		return rtc_ready();
++	}
++#endif
++	return 0;
++}
++
+ static void make_word(u32 payload24)
+ {
+ 	rec.word = ((rec.reason & 0xf) << 28) | (up_bucket(rec.up_s) << 24) |
+@@ -765,8 +784,11 @@
+ 	boot.rtcsar_late = DREG(D_RTCSAR);
+ 	if (boot.rtcsar_late != boot.rtcsar_early)
+ 		boot.rtcsar = boot.rtcsar_late;	/* early read was not valid: decode the late one */
+-	if (rtc_present && boot.rtcsar_late) {
++	/* always: an RTC that cannot be written shows up here, not at the panic */
++	if (rtc_present) {
+ 		boot.clr_rc = rtc_write(D_RTCSAR, 0);
++		if (boot.clr_rc && rtc_use_exclk())
++			boot.clr_rc = rtc_write(D_RTCSAR, 0);
+ 		boot.clr_rb = DREG(D_RTCSAR);
+ 		/* T21 PC420 (#1083): RTCCR.WRDY is set at boot, but after the
+ 		 * WENR unlock it never returns (RTCSR does not count), so no

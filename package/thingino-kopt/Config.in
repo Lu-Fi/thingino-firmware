@@ -610,7 +610,8 @@ config BR2_THINGINO_DIAG_KDEBUG
 
 config BR2_THINGINO_DIAG_STACKGUARD
 	bool "Panic with a stack dump on stack/preempt corruption + WDT pre-timeout"
-	depends on BR2_THINGINO_DIAG_KDEBUG
+	depends on BR2_THINGINO_DIAG_RESETCAUSE
+	depends on KERNEL_VERSION_3
 	help
 	  Kernel option JZ_DIAG_STACKGUARD (kernel patch 0118,
 	  Lu-Fi/openimp#1083): a changed preempt_count at softirq

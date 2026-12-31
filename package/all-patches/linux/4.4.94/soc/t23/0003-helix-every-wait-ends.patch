@@ -1,0 +1,90 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] helix: every wait ends (t23)
+
+vpu_wait_bs_complete() reset the core on a timeout and waited again, for an
+interrupt that the reset core cannot raise: a job that hangs in bsfull mode
+kept its caller in the kernel for good.  vpu_wait_complete() restarted its
+interruptible wait on every signal and spun while one stayed pending.
+
+Both wait once, for at most the timeout of the job.  A fatal signal or a
+timeout resets the core and returns an error, as on 3.10.14 since patch 0102.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -243,8 +243,12 @@ static long vpu_wait_complete(struct dev
+ 	long ret = 0, bsreadcnt = 3;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * One bounded wait for the whole job, as on 3.10.14 (patch 0102).  The
++	 * interruptible wait restarted on every signal and spun while one stayed
++	 * pending, so a dying process could stay here with the VPU.
++	 */
++	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+ 	if ((ret > 0) && (cnode->codecdir == HWJPEGDEC)) {
+ 		vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
+ 		vpu->cmpx = 0;
+@@ -269,8 +273,12 @@ hard_vpu_wait_restart:
+ 		ret = 0;
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
++		dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
++		if (vpu_reset(dev) < 0) {
++			dev_warn(dev, "vpu reset failed\n");
++		}
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		//dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
+@@ -322,8 +330,21 @@ static long vpu_wait_bs_complete(struct
+ 	unsigned int bs_paddr;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_bs_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * A fatal signal or a timeout ends the wait with an error.  The old code
++	 * reset the core on a timeout and waited again, for an interrupt that the
++	 * reset core cannot raise.
++	 */
++	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	if (ret <= 0) {
++		dev_warn(dev, "[%d:%d] wait_bs %s, status = %x\n", current->tgid, current->pid,
++			 ret ? "interrupted" : "timeout", vpu_readl(vpu, REG_SCH_STAT));
++		if (vpu_reset(dev) < 0) {
++			dev_warn(dev, "vpu reset failed\n");
++		}
++		bs_cnt = 0;
++		return ret ? -EINTR : -1;
++	}
+ 	vpu_stat = vpu->status;
+ 	bs_paddr = vpu_readl(vpu, REG_EMC_BS_ADDR);
+ 
+@@ -367,7 +388,8 @@ hard_vpu_wait_bs_restart:
+ 			if (vpu_reset(dev) < 0) {
+ 				dev_warn(dev, "vpu reset failed\n");
+ 			}
+-			goto hard_vpu_wait_bs_restart;
++			bs_cnt = 0;
++			return -1;
+ 		}
+ 		cnode->output_len = vpu->bslen;
+ 		cnode->status = vpu->status;
+@@ -424,7 +446,8 @@ hard_vpu_wait_bs_restart:
+ 			if (vpu_reset(dev) < 0) {
+ 				dev_warn(dev, "vpu reset failed\n");
+ 			}
+-			goto hard_vpu_wait_bs_restart;
++			bs_cnt = 0;
++			return -1;
+ 		}
+ 		cnode->output_len = vpu->bslen;
+ 		cnode->status = vpu->status;

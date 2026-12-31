@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T23 kernel 4.4.94: a Helix job that never ends, or a killed streamer, leaves
+  the driver with an error after the job timeout instead of waiting for good
+  (soc/t23 patch 0003; Lu-Fi/openimp#1680).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set

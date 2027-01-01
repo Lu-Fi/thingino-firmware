@@ -26,6 +26,7 @@ to feed `/dev/watchdog` for 60 s, and the board reset (reset PCs inside
 | auth.sh (target-finalize) | every WebUI CGI sets its own oom_score_adj to 800 (helpers and curl inherit it) |
 | S61lowmem | uhttpd kept at <= 0 (the killer must never take the server: WebUI gone until reboot); wpa_supplicant and dropbear -500 |
 | S95timps | timpsd oom_score_adj -500 (only with /etc/lowmem) |
+| S09mmc / automount | vfat and exfat (~150 KiB) are loaded only when a card is inserted, not at boot |
 
 The QC3 profile also moves 1 MiB from rmem to Linux (`BR2_THINGINO_RMEM_MB=7`,
 mem=25M rmem=7M): OpenIMP needs 6.7-7 MiB there with both streams, JPEG and

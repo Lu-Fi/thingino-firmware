@@ -30,12 +30,9 @@ define THINGINO_CORE_MERGE_THINGINO_JSON
 			$(HOST_DIR)/bin/jct "$(THINGINO_CORE_OUTPUT_FILE)" import "$$FRAGMENT" || true; \
 	done
 
-	# A failing import used to vanish into `|| true`, and so did the reason a
-	# user setting never reached the image. Report it; do not abort the build
-	# over one bad user file, but never stay silent about it either.
-	# jct import exits 0 on a source file that does not parse (it prints
-	# "Error: Failed to parse JSON" and merges an empty object), so any
-	# "Error:" on stderr counts as a failure, not only the exit code.
+	# Report a failed user import instead of dropping it; the build goes on.
+	# jct import exits 0 on a file it cannot parse, so an "Error:" on stderr
+	# counts as a failure too.
 	# MMC roots have no /rom to layer over, so the user layers stay part of
 	# the single image file. MTD roots get /etc/thingino.user.json instead.
 	if [ "$(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT)" = "y" ]; then \

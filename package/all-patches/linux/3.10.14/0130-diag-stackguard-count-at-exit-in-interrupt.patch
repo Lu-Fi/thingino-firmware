@@ -1,0 +1,49 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-stackguard: record the preempt count behind "Aiee, killing interrupt handler!" (Lu-Fi/openimp#1083)
+
+Diagnostics only (CONFIG_JZ_DIAG_STACKGUARD), kernel 3.10, never for
+release images. Applies on top of 0119.
+
+do_exit() panics with "Aiee, killing interrupt handler!" when the exiting
+task has a softirq or hardirq level in its preempt_count. That check runs
+before the 0119 check, so the record of the T21 reset of 2026-12-31 has
+the text and the task name, but not the value. Two additions:
+
+- do_exit(): print the task, the raw thread_info and the stack top before
+  that panic.
+- do_IRQ() entry: a task that was interrupted in user mode holds no count
+  at all. A non-zero count there is reported at the next interrupt, close
+  to the store and with the interrupted epc, instead of at the exit.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -714,8 +714,12 @@
+ 
+ 	WARN_ON(blk_needs_flush_plug(tsk));
+ 
+-	if (unlikely(in_interrupt()))
++	if (unlikely(in_interrupt())) {
++#ifdef CONFIG_JZ_DIAG_STACKGUARD
++		diag_stackguard_task("do_exit-interrupt", tsk);
++#endif
+ 		panic("Aiee, killing interrupt handler!");
++	}
+ 	if (unlikely(!tsk->pid))
+ 		panic("Attempted to kill the idle task!");
+ 
+--- a/arch/mips/xburst/common/diag_stackguard.c
++++ b/arch/mips/xburst/common/diag_stackguard.c
+@@ -157,7 +157,10 @@
+ {
+ 	struct pt_regs *regs = get_irq_regs();
+ 
+-	if (likely(!diag_stackguard_pc_bad(pc) && diag_stackguard_canary_ok()))
++	/* an interrupted user-mode task holds no count at all: any leak or
++	 * stray store shows here, before the task reaches do_exit() */
++	if (likely(!diag_stackguard_pc_bad(pc) &&
++		   !(pc && regs && user_mode(regs)) && diag_stackguard_canary_ok()))
+ 		return;
+ 	diag_stackguard_task("irq-entry", current);
+ 	if (regs)

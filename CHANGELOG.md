@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Exit-in-interrupt diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0130 on top
+  of 0119. With `BR2_THINGINO_DIAG_STACKGUARD` the task, the raw thread_info and the preempt count are printed before
+  "Aiee, killing interrupt handler!", and a non-zero preempt count of a task interrupted in user mode panics at once
+  with the interrupted epc.
 - Dead-task diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0119 on top of
   0118. With `BR2_THINGINO_DIAG_STACKGUARD`: schedule() returning in a TASK_DEAD task in do_exit() (the 2026-12-12
   PC420 dead-task spin, silent with CONFIG_BUG=n), a TASK_DEAD task entering __schedule() with PREEMPT_ACTIVE, an

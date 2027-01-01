@@ -1,0 +1,761 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-ptrap: name the caller of an unlock without a lock (Lu-Fi/openimp#1083)
+
+Diagnostics only (CONFIG_JZ_DIAG_PTRAP), kernel 3.10, never for release
+images. Applies on top of 0130.
+
+The T21 and T20 panics leave a damaged preempt_count in a short shell
+task, the victim. CONFIG_DEBUG_PREEMPT refuses a wrong decrement and says
+nothing (CONFIG_BUG is off), so it hides the fault. This option keeps the
+stock arithmetic and records who did it:
+
+- preempt_enable() (so every spin_unlock on this UP kernel) has one
+  "teq" in front of the decrement, preempt_disable() one behind the
+  increment: two instructions each. They trap when the preempt byte is
+  0 there; do_tr() stores EPC, callers, count, task and time and goes on.
+  The trap vector keeps the interrupt state for that.
+- local_bh_enable() checks the softirq bits.
+- Interrupt handlers, tasklets, timers, hrtimers, work, NAPI polls, RCU
+  callbacks and ioctls that return with another count are named.
+- __schedule_bug() stores the count it complains about.
+- Each record has the thread_info words next to the count, the stack
+  canary and the never used stack, to tell a count changed by code from
+  overwritten memory.
+
+Nothing is printed inside the trap. The next hard IRQ prints, and the
+rstdiag record starts with the table. /proc/diag_ptrap shows it.
+
+Limit: a lock that is held further out (also by the interrupted task or
+the idle loop) keeps the count above zero, such a wrong unlock is only
+seen when the callback returns with the wrong count.
+
+Out-of-tree modules carry the check when built with this configuration.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/kernel/genex.S
++++ b/arch/mips/kernel/genex.S
+@@ -431,6 +431,11 @@
+ 	KMODE
+ 	.endm
+ 
++	/* kernel mode, interrupts as they were */
++	.macro	__build_clear_kmode
++	KMODE
++	.endm
++
+ 	.macro	__BUILD_silent exception
+ 	.endm
+ 
+@@ -482,7 +487,12 @@
+ 	BUILD_HANDLER ri ri sti silent			/* #10 */
+ 	BUILD_HANDLER cpu cpu sti silent		/* #11 */
+ 	BUILD_HANDLER ov ov sti silent			/* #12 */
++#ifdef CONFIG_JZ_DIAG_PTRAP
++	/* do_tr() turns interrupts on itself, a diag trap keeps them as they were */
++	BUILD_HANDLER tr tr kmode silent		/* #13 */
++#else
+ 	BUILD_HANDLER tr tr sti silent			/* #13 */
++#endif
+ 	BUILD_HANDLER fpe fpe fpe silent		/* #15 */
+ 	BUILD_HANDLER mfpe mfpe sti silent		/* #16 */
+ 	BUILD_HANDLER mdmx mdmx sti silent		/* #22 */
+--- a/arch/mips/kernel/irq.c
++++ b/arch/mips/kernel/irq.c
+@@ -14,6 +14,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/magic.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/diag_stackguard.h>
+ #include <linux/proc_fs.h>
+ #include <linux/mm.h>
+@@ -198,6 +199,7 @@
+ 
+ #ifdef CONFIG_JZ_DIAG_STACKGUARD
+ 	/* 0119: the interrupted task's count, within 10 ms of a stray store */
++	diag_ptrap_print();
+ 	diag_stackguard_irq_entry(irq, pc);
+ #endif
+ 	irq_enter();
+--- a/arch/mips/kernel/traps.c
++++ b/arch/mips/kernel/traps.c
+@@ -19,6 +19,7 @@
+ #include <linux/module.h>
+ #include <linux/mm.h>
+ #include <linux/sched.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/smp.h>
+ #include <linux/spinlock.h>
+ #include <linux/kallsyms.h>
+@@ -935,7 +936,14 @@
+ 	unsigned long epc = msk_isa16_mode(exception_epc(regs));
+ #ifdef CONFIG_EVA
+ 	mm_segment_t seg;
++#endif
+ 
++#ifdef CONFIG_JZ_DIAG_PTRAP
++	if (diag_ptrap_trap(regs))
++		return;
++	local_irq_enable();
++#endif
++#ifdef CONFIG_EVA
+ 	seg = get_fs();
+ 	if (!user_mode(regs))
+ 		set_fs(KERNEL_DS);
+--- /dev/null
++++ b/arch/mips/xburst/common/diag_ptrap.c
+@@ -0,0 +1,268 @@
++/*
++ * diag_ptrap.c - who unlocks without a lock (CONFIG_JZ_DIAG_PTRAP,
++ * Lu-Fi/openimp#1083, kernel 3.10, debug kernels only).
++ *
++ * preempt_enable() carries "teq (count & 0xff), $0" in front of the stock
++ * decrement, preempt_disable() the same behind the increment. The trap
++ * costs two instructions when the count is right. When it is not, do_tr()
++ * comes here with the address of the unlock in EPC; the hit is stored
++ * (once per address and context, later ones are counted) and the code goes
++ * on with the wrong count, as without this option.
++ *
++ * Nothing is printed here: the trap can sit inside printk or the
++ * scheduler. The next hard IRQ prints, and the rstdiag record takes the
++ * table directly. A lock held further out (also by an interrupted task or
++ * the idle loop) hides the wrong unlock: the count stays above zero. The
++ * callback lines (timer, irq-handler, ioctl, ...) still show one that is
++ * not taken back.
++ *
++ * Code or memory: a count that is wrong in a later panic or in a
++ * "schedule-atomic" line, with no wrong unlock and no callback line before
++ * it, was not changed by an unlock. Overwritten neighbours (task, cpu,
++ * addr_limit, canary) say the same; intact ones do not exclude a store of
++ * a single word.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/sched.h>
++#include <linux/module.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/irqflags.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/magic.h>
++#include <linux/mm.h>
++#include <linux/uaccess.h>
++#include <linux/diag_ptrap.h>
++#include <asm/branch.h>
++#include <asm/inst.h>
++#include <asm/ptrace.h>
++
++#define PT_HITS		32
++#define PT_CALLERS	6
++#define PT_SCAN		96	/* stack words looked at for return addresses */
++
++struct pt_hit {
++	unsigned long pc, caller[PT_CALLERS];
++	const char *what;
++	int before, after;
++	unsigned long ti[8], canary, stack_free;
++	bool ti_ok;
++	unsigned int hits;
++	unsigned long jiffies;
++	pid_t pid;
++	char comm[TASK_COMM_LEN];
++};
++
++static struct pt_hit pt_tab[PT_HITS];
++static unsigned int pt_n, pt_lost, pt_printed;
++static int pt_busy;
++int diag_ptrap_pending;
++
++/* thread_info words next to the count: still plausible? */
++static bool pt_ti_ok(const struct thread_info *ti)
++{
++	return virt_addr_valid(ti->task) && ti->task->stack == (void *)ti && ti->cpu == 0 &&
++	       (ti->addr_limit.seg == KERNEL_DS.seg || ti->addr_limit.seg == USER_DS.seg) &&
++	       *(const unsigned long *)(ti + 1) == STACK_END_MAGIC;
++}
++
++/* never used stack words (zero since fork, CONFIG_DEBUG_STACK_USAGE) */
++static unsigned long pt_stack_free(const struct thread_info *ti)
++{
++	const unsigned long *p = (const unsigned long *)(ti + 1) + 1;
++	const unsigned long *end = (const unsigned long *)((unsigned long)ti + THREAD_SIZE);
++	const unsigned long *s = p;
++
++	while (p < end && !*p)
++		p++;
++	return (p - s) * sizeof(*p);
++}
++
++/* UP kernel: interrupts off is all the locking there is. No lock, printk
++ * or preempt_disable() below this line until pt_busy is clear again. */
++static void pt_store(const char *what, unsigned long pc, unsigned long ra,
++		     unsigned long sp, int before, int after)
++{
++	unsigned long flags, *p, *end;
++	struct pt_hit *h;
++	unsigned int i, n = 0;
++
++	raw_local_irq_save(flags);
++	if (pt_busy)
++		goto out;
++	pt_busy = 1;
++	for (i = 0; i < pt_n; i++)
++		if (pt_tab[i].pc == pc && pt_tab[i].what == what &&
++		    !((pt_tab[i].before ^ before) & (HARDIRQ_MASK | SOFTIRQ_MASK))) {
++			pt_tab[i].hits++;
++			goto done;
++		}
++	if (pt_n == PT_HITS) {
++		pt_lost++;
++		goto done;
++	}
++	h = &pt_tab[pt_n];
++	h->pc = pc;
++	h->what = what;
++	h->before = before;
++	h->after = after;
++	memcpy(h->ti, current_thread_info(), sizeof(h->ti));
++	h->canary = *(unsigned long *)(current_thread_info() + 1);
++	h->ti_ok = pt_ti_ok(current_thread_info());
++	h->stack_free = pt_stack_free(current_thread_info());
++	h->hits = 1;
++	h->jiffies = jiffies;
++	h->pid = current->pid;
++	memcpy(h->comm, current->comm, TASK_COMM_LEN);
++	h->comm[TASK_COMM_LEN - 1] = 0;
++	if (ra && __kernel_text_address(ra))
++		h->caller[n++] = ra;
++	p = (unsigned long *)(sp & ~3UL);
++	end = (unsigned long *)((unsigned long)current_thread_info() + THREAD_SIZE);
++	if ((unsigned long)p < (unsigned long)current_thread_info())
++		p = end;
++	for (i = 0; i < PT_SCAN && p < end && n < PT_CALLERS; i++, p++)
++		if (!(*p & 3) && *p != ra && __kernel_text_address(*p))
++			h->caller[n++] = *p;
++	pt_n++;
++	diag_ptrap_pending = 1;
++done:
++	pt_busy = 0;
++out:
++	raw_local_irq_restore(flags);
++}
++
++void diag_ptrap_hit(const char *what, unsigned long pc, int before, int after)
++{
++	unsigned long sp;
++
++	__asm__ __volatile__("move %0, $sp" : "=r" (sp));
++	pt_store(what, pc, (unsigned long)__builtin_return_address(0), sp, before, after);
++}
++EXPORT_SYMBOL(diag_ptrap_hit);
++
++bool diag_ptrap_trap(struct pt_regs *regs)
++{
++	unsigned long epc = exception_epc(regs);
++	unsigned int op, code;
++	int pc = preempt_count();
++
++	if (user_mode(regs) || (epc & 3))
++		return false;
++	op = *(unsigned int *)epc;
++	code = (op >> 6) & 0x3ff;
++	if ((op & 0xfc00003f) != 0x34)		/* SPECIAL, teq */
++		return false;
++	if (code == DIAG_PTRAP_SUB)
++		pt_store("unlock-without-lock", epc, regs->regs[31], regs->regs[29], pc, pc - 1);
++	else if (code == DIAG_PTRAP_ADD)
++		pt_store("lock-after-wrong-unlock", epc, regs->regs[31], regs->regs[29], pc - 1, pc);
++	else
++		return false;
++	if (regs->cp0_cause & CAUSEF_BD)
++		__compute_return_epc(regs);
++	else
++		regs->cp0_epc += 4;
++	return true;
++}
++
++/* no KALLSYMS in the camera images: module+offset, or the plain address
++ * for System.map */
++static int pt_sym(char *buf, size_t size, unsigned long a)
++{
++	struct module *m;
++	int n;
++
++	preempt_disable();
++	m = __module_address(a);
++	if (m && a - (unsigned long)m->module_core < m->core_size)
++		n = scnprintf(buf, size, " %08lx[%s+0x%lx]", a, m->name,
++			      a - (unsigned long)m->module_core);
++	else
++		n = scnprintf(buf, size, " %08lx%s", a, m ? "[init]" : "");
++	preempt_enable();
++	return n;
++}
++
++static int pt_line(char *buf, size_t size, const struct pt_hit *h)
++{
++	int i, n;
++
++	n = scnprintf(buf, size, "diag_ptrap: %s at", h->what);
++	n += pt_sym(buf + n, size - n, h->pc);
++	n += scnprintf(buf + n, size - n, " preempt_count %#x -> %#x %s/%d t=%lu.%02lu hits=%u callers:",
++		       h->before, h->after, h->comm, h->pid,
++		       (h->jiffies - INITIAL_JIFFIES) / HZ,
++		       (h->jiffies - INITIAL_JIFFIES) % HZ * 100 / HZ, h->hits);
++	for (i = 0; i < PT_CALLERS && h->caller[i]; i++)
++		n += pt_sym(buf + n, size - n, h->caller[i]);
++	n += scnprintf(buf + n, size - n,
++		       "\ndiag_ptrap:  neighbours %s, never used stack %lu, canary %08lx, ti %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
++		       h->ti_ok ? "ok" : "OVERWRITTEN", h->stack_free, h->canary,
++		       h->ti[0], h->ti[1], h->ti[2], h->ti[3], h->ti[4], h->ti[5], h->ti[6], h->ti[7]);
++	return n;
++}
++
++void diag_ptrap_print_slow(void)
++{
++	static char line[768];
++
++	diag_ptrap_pending = 0;
++	while (pt_printed < pt_n) {
++		pt_line(line, sizeof(line), &pt_tab[pt_printed++]);
++		printk(KERN_EMERG "%s", line);
++	}
++}
++
++size_t diag_ptrap_dump(char *buf, size_t size)
++{
++	size_t n = 0;
++	unsigned int i;
++
++	n = scnprintf(buf, size, "diag_ptrap: %u recorded, neighbours of the count now %s, never used stack %lu\n",
++		      pt_n, pt_ti_ok(current_thread_info()) ? "ok" : "OVERWRITTEN",
++		      pt_stack_free(current_thread_info()));
++	for (i = 0; i < pt_n && n + 1 < size; i++)
++		n += pt_line(buf + n, size - n, &pt_tab[i]);
++	if (pt_lost)
++		n += scnprintf(buf + n, size - n, "diag_ptrap: table full, %u hits not stored\n", pt_lost);
++	return n;
++}
++
++static int ptrap_show(struct seq_file *m, void *v)
++{
++	char *b = kmalloc(PAGE_SIZE, GFP_KERNEL);
++	unsigned int i;
++
++	if (!b)
++		return -ENOMEM;
++	seq_printf(m, "addresses=%u not_stored=%u\n", pt_n, pt_lost);
++	for (i = 0; i < pt_n; i++) {
++		pt_line(b, PAGE_SIZE, &pt_tab[i]);
++		seq_puts(m, b);
++	}
++	kfree(b);
++	return 0;
++}
++
++static int ptrap_open(struct inode *inode, struct file *file)
++{
++	return single_open_size(file, ptrap_show, NULL, 4 * PAGE_SIZE);
++}
++
++static const struct file_operations ptrap_fops = {
++	.open		= ptrap_open,
++	.read		= seq_read,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static int __init diag_ptrap_init(void)
++{
++	proc_create("diag_ptrap", 0444, NULL, &ptrap_fops);
++	printk(KERN_INFO "diag_ptrap: armed (unlock without lock, /proc/diag_ptrap)\n");
++	return 0;
++}
++late_initcall(diag_ptrap_init);
+--- a/arch/mips/xburst/common/diag_rstdiag.c
++++ b/arch/mips/xburst/common/diag_rstdiag.c
+@@ -22,6 +22,7 @@
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/ptrace.h>
++#include <linux/diag_ptrap.h>
+ 
+ #define RD_MAGIC	0x52535444u	/* "RSTD" */
+ #define RD_PHYS		CONFIG_JZ_DIAG_RSTDIAG_PHYS
+@@ -55,7 +56,7 @@
+ static void rd_dump(struct kmsg_dumper *d, enum kmsg_dump_reason reason)
+ {
+ 	struct rd_rec *r = (struct rd_rec *)(0xa0000000u | RD_PHYS);	/* KSEG1: no flush needed */
+-	size_t n = 0;
++	size_t n = 0, pt;
+ 
+ 	memset(r, 0, sizeof(*r));
+ 	r->seq = ++rd_seq;
+@@ -68,9 +69,11 @@
+ 	}
+ 	strncpy(r->comm, current->comm, sizeof(r->comm) - 1);
+ 	r->jiffies_lo = (u32)jiffies;
+-	kmsg_dump_get_buffer(d, false, (char *)(r + 1), RD_SIZE - sizeof(*r) - 1, &n);
+-	((char *)(r + 1))[n] = 0;
+-	r->len = n;
++	/* the count traps first: the log tail may have lost them */
++	pt = diag_ptrap_dump((char *)(r + 1), RD_SIZE / 4);
++	kmsg_dump_get_buffer(d, false, (char *)(r + 1) + pt, RD_SIZE - sizeof(*r) - pt - 1, &n);
++	((char *)(r + 1))[pt + n] = 0;
++	r->len = pt + n;
+ 	wmb();
+ 	r->magic = RD_MAGIC;
+ 	wmb();
+--- a/arch/mips/xburst/common/Makefile
++++ b/arch/mips/xburst/common/Makefile
+@@ -11,4 +11,5 @@
+ obj-y += jz_notifier.o
+ obj-$(CONFIG_JZ_DIAG_LASTPANIC) += diag_lastpanic.o
+ obj-$(CONFIG_JZ_DIAG_STACKGUARD) += diag_stackguard.o
++obj-$(CONFIG_JZ_DIAG_PTRAP)	+= diag_ptrap.o
+ obj-$(CONFIG_JZ_DIAG_RSTDIAG) += diag_rstdiag.o
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -176,6 +176,22 @@
+ 	  timeout - 18 s, panic with a show_state() task dump.
+ 	  Diagnostics builds only, never release images.
+ 
++config JZ_DIAG_PTRAP
++	depends on JZ_DIAG_STACKGUARD && PREEMPT && !SMP && !DEBUG_PREEMPT && !PREEMPT_TRACER
++	bool "name the caller of an unlock without a lock (diagnostics)"
++	default n
++	help
++	  Debug kernel for Lu-Fi/openimp#1083 (kernel 3.10). The stock
++	  preempt_count arithmetic stays as it is. A conditional trap in
++	  preempt_enable()/preempt_disable() (so in every spin_unlock) and
++	  checks in local_bh_enable() and around every interrupt handler,
++	  tasklet, timer, hrtimer, work, NAPI poll, RCU callback and ioctl
++	  record who took the count below zero or into the softirq bits:
++	  address, callers, count, task and time, once per address. Output:
++	  kernel log, /proc/diag_ptrap and the JZ_DIAG_RSTDIAG record.
++	  Nothing is repaired. Out-of-tree modules must be built with this
++	  configuration too. Diagnostics builds only, never release images.
++
+ config JZ_DIAG_RSTDIAG
+ 	depends on MACH_XBURST
+ 	bool "built-in reset-cause recorder in a reset-surviving DRAM window (diagnostics)"
+--- a/fs/ioctl.c
++++ b/fs/ioctl.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/syscalls.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/mm.h>
+ #include <linux/capability.h>
+ #include <linux/file.h>
+@@ -40,7 +41,12 @@
+ 	if (!filp->f_op || !filp->f_op->unlocked_ioctl)
+ 		goto out;
+ 
+-	error = filp->f_op->unlocked_ioctl(filp, cmd, arg);
++	{
++		diag_ptrap_enter(pt);
++
++		error = filp->f_op->unlocked_ioctl(filp, cmd, arg);
++		diag_ptrap_leave(pt, "ioctl", filp->f_op->unlocked_ioctl);
++	}
+ 	if (error == -ENOIOCTLCMD)
+ 		error = -ENOTTY;
+  out:
+--- /dev/null
++++ b/include/linux/diag_ptrap.h
+@@ -0,0 +1,52 @@
++/*
++ * Diagnostics for Lu-Fi/openimp#1083 (CONFIG_JZ_DIAG_PTRAP): name the code
++ * that takes the preempt count below zero or into the softirq bits. Records
++ * only, never repairs the count. Debug kernels only.
++ */
++#ifndef _LINUX_DIAG_PTRAP_H
++#define _LINUX_DIAG_PTRAP_H
++
++#include <linux/types.h>
++#include <linux/hardirq.h>
++
++struct pt_regs;
++
++#ifdef CONFIG_JZ_DIAG_PTRAP
++/* do_tr(): true when the trap was one of ours (epc is moved on) */
++bool diag_ptrap_trap(struct pt_regs *regs);
++void diag_ptrap_hit(const char *what, unsigned long pc, int before, int after);
++/* log what was recorded; called at hard IRQ entry, where printk is safe */
++void diag_ptrap_print_slow(void);
++size_t diag_ptrap_dump(char *buf, size_t size);
++extern int diag_ptrap_pending;
++
++static inline void diag_ptrap_print(void)
++{
++	if (unlikely(diag_ptrap_pending))
++		diag_ptrap_print_slow();
++}
++
++/* before local_bh_enable() and friends take cnt softirq levels away */
++#define diag_ptrap_bh(cnt, ip)						\
++do {									\
++	if (unlikely(softirq_count() < (cnt)))				\
++		diag_ptrap_hit("bh-enable", ip, preempt_count(),	\
++			       preempt_count() - (int)(cnt));		\
++} while (0)
++
++/* around a callback: it must return with the count it got */
++#define diag_ptrap_enter(v)	int v = preempt_count()
++#define diag_ptrap_leave(v, what, fn)					\
++do {									\
++	if (unlikely((v) != preempt_count()))				\
++		diag_ptrap_hit(what, (unsigned long)(fn), v, preempt_count()); \
++} while (0)
++#else
++static inline void diag_ptrap_print(void) { }
++static inline size_t diag_ptrap_dump(char *buf, size_t size) { return 0; }
++#define diag_ptrap_bh(cnt, ip)		do { } while (0)
++#define diag_ptrap_enter(v)		do { } while (0)
++#define diag_ptrap_leave(v, what, fn)	do { } while (0)
++#endif
++
++#endif
+--- a/include/linux/preempt.h
++++ b/include/linux/preempt.h
+@@ -13,6 +13,26 @@
+ #if defined(CONFIG_DEBUG_PREEMPT) || defined(CONFIG_PREEMPT_TRACER)
+   extern void add_preempt_count(int val);
+   extern void sub_preempt_count(int val);
++#elif defined(CONFIG_JZ_DIAG_PTRAP)
++/* Stock arithmetic; one conditional trap names an unlock without a lock
++ * (preempt byte 0 before the decrement) and the lock that follows it
++ * (preempt byte 0 after the increment). See diag_ptrap.c. */
++# define DIAG_PTRAP_SUB		0x3a1
++# define DIAG_PTRAP_ADD		0x3a2
++# define diag_ptrap_teq(count, code)					\
++	__asm__ __volatile__("teq	%0, $0, %1" : : "r" ((count) & 0xff), "i" (code))
++# define add_preempt_count(val)						\
++do {									\
++	preempt_count() += (val);					\
++	if (__builtin_constant_p(val) && (val) == 1)			\
++		diag_ptrap_teq(preempt_count(), DIAG_PTRAP_ADD);	\
++} while (0)
++# define sub_preempt_count(val)						\
++do {									\
++	if (__builtin_constant_p(val) && (val) == 1)			\
++		diag_ptrap_teq(preempt_count(), DIAG_PTRAP_SUB);	\
++	preempt_count() -= (val);					\
++} while (0)
+ #else
+ # define add_preempt_count(val)	do { preempt_count() += (val); } while (0)
+ # define sub_preempt_count(val)	do { preempt_count() -= (val); } while (0)
+--- a/kernel/hrtimer.c
++++ b/kernel/hrtimer.c
+@@ -35,6 +35,7 @@
+ #include <linux/export.h>
+ #include <linux/percpu.h>
+ #include <linux/hrtimer.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/notifier.h>
+ #include <linux/syscalls.h>
+ #include <linux/kallsyms.h>
+@@ -1252,7 +1253,12 @@
+ 	 */
+ 	raw_spin_unlock(&cpu_base->lock);
+ 	trace_hrtimer_expire_entry(timer, now);
+-	restart = fn(timer);
++	{
++		diag_ptrap_enter(pt);
++
++		restart = fn(timer);
++		diag_ptrap_leave(pt, "hrtimer", fn);
++	}
+ 	trace_hrtimer_expire_exit(timer);
+ 	raw_spin_lock(&cpu_base->lock);
+ 
+--- a/kernel/irq/handle.c
++++ b/kernel/irq/handle.c
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include <linux/irq.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/random.h>
+ #include <linux/sched.h>
+ #include <linux/interrupt.h>
+@@ -139,7 +140,12 @@
+ 		irqreturn_t res;
+ 
+ 		trace_irq_handler_entry(irq, action);
+-		res = action->handler(irq, action->dev_id);
++		{
++			diag_ptrap_enter(pt);
++
++			res = action->handler(irq, action->dev_id);
++			diag_ptrap_leave(pt, "irq-handler", action->handler);
++		}
+ 		trace_irq_handler_exit(irq, action, res);
+ 
+ 		if (WARN_ONCE(!irqs_disabled(),"irq %u handler %pF enabled interrupts\n",
+--- a/kernel/rcu.h
++++ b/kernel/rcu.h
+@@ -23,6 +23,8 @@
+ #ifndef __LINUX_RCU_H
+ #define __LINUX_RCU_H
+ 
++#include <linux/diag_ptrap.h>
++
+ #ifdef CONFIG_RCU_TRACE
+ #define RCU_TRACE(stmt) stmt
+ #else /* #ifdef CONFIG_RCU_TRACE */
+@@ -104,7 +106,12 @@
+ 		return 1;
+ 	} else {
+ 		RCU_TRACE(trace_rcu_invoke_callback(rn, head));
+-		head->func(head);
++		{
++			diag_ptrap_enter(pt);
++
++			head->func(head);
++			diag_ptrap_leave(pt, "rcu", offset);
++		}
+ 		return 0;
+ 	}
+ }
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -85,6 +85,7 @@
+ #include "sched.h"
+ #include "../workqueue_internal.h"
+ #include "../smpboot.h"
++#include <linux/diag_ptrap.h>
+ #include <linux/diag_stackguard.h>
+ 
+ #define CREATE_TRACE_POINTS
+@@ -2843,6 +2844,7 @@
+  */
+ static noinline void __schedule_bug(struct task_struct *prev)
+ {
++	diag_ptrap_leave(1, "schedule-atomic", __builtin_return_address(0));
+ 	if (oops_in_progress)
+ 		return;
+ 
+--- a/kernel/softirq.c
++++ b/kernel/softirq.c
+@@ -13,6 +13,7 @@
+ #include <linux/export.h>
+ #include <linux/kernel_stat.h>
+ #include <linux/interrupt.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/init.h>
+ #include <linux/mm.h>
+ #include <linux/notifier.h>
+@@ -141,6 +142,7 @@
+ 
+ 	if (softirq_count() == cnt)
+ 		trace_softirqs_on((unsigned long)__builtin_return_address(0));
++	diag_ptrap_bh(cnt, (unsigned long)__builtin_return_address(0));
+ 	sub_preempt_count(cnt);
+ }
+ 
+@@ -171,6 +173,7 @@
+ 	 * Keep preemption disabled until we are done with
+ 	 * softirq processing:
+  	 */
++	diag_ptrap_bh(SOFTIRQ_DISABLE_OFFSET, ip);
+ 	sub_preempt_count(SOFTIRQ_DISABLE_OFFSET - 1);
+ 
+ 	if (unlikely(!in_interrupt() && local_softirq_pending()))
+@@ -511,7 +514,13 @@
+ 			if (!atomic_read(&t->count)) {
+ 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
+ 					BUG();
+-				t->func(t->data);
++				{
++					void (*fn)(unsigned long) = t->func;
++					diag_ptrap_enter(pt);
++
++					fn(t->data);
++					diag_ptrap_leave(pt, "tasklet", fn);
++				}
+ 				tasklet_unlock(t);
+ 				continue;
+ 			}
+@@ -546,7 +555,13 @@
+ 			if (!atomic_read(&t->count)) {
+ 				if (!test_and_clear_bit(TASKLET_STATE_SCHED, &t->state))
+ 					BUG();
+-				t->func(t->data);
++				{
++					void (*fn)(unsigned long) = t->func;
++					diag_ptrap_enter(pt);
++
++					fn(t->data);
++					diag_ptrap_leave(pt, "tasklet", fn);
++				}
+ 				tasklet_unlock(t);
+ 				continue;
+ 			}
+--- a/kernel/timer.c
++++ b/kernel/timer.c
+@@ -22,6 +22,7 @@
+ #include <linux/kernel_stat.h>
+ #include <linux/export.h>
+ #include <linux/interrupt.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/percpu.h>
+ #include <linux/init.h>
+ #include <linux/mm.h>
+@@ -1120,6 +1121,7 @@
+ 	lock_map_release(&lockdep_map);
+ 
+ 	if (preempt_count != preempt_count()) {
++		diag_ptrap_leave(preempt_count, "timer", fn);
+ 		WARN_ONCE(1, "timer: %pF preempt leak: %08x -> %08x\n",
+ 			  fn, preempt_count, preempt_count());
+ 		/*
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -26,6 +26,7 @@
+ #include <linux/export.h>
+ #include <linux/kernel.h>
+ #include <linux/sched.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/init.h>
+ #include <linux/signal.h>
+ #include <linux/completion.h>
+@@ -2170,7 +2171,12 @@
+ 	lock_map_acquire_read(&pwq->wq->lockdep_map);
+ 	lock_map_acquire(&lockdep_map);
+ 	trace_workqueue_execute_start(work);
+-	worker->current_func(work);
++	{
++		diag_ptrap_enter(pt);
++
++		worker->current_func(work);
++		diag_ptrap_leave(pt, "work", worker->current_func);
++	}
+ 	/*
+ 	 * While we must be careful to not use "work" after this, the trace
+ 	 * point will only record its address.
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -81,6 +81,7 @@
+ #include <linux/hash.h>
+ #include <linux/slab.h>
+ #include <linux/sched.h>
++#include <linux/diag_ptrap.h>
+ #include <linux/mutex.h>
+ #include <linux/string.h>
+ #include <linux/mm.h>
+@@ -4194,7 +4195,10 @@
+ 		 */
+ 		work = 0;
+ 		if (test_bit(NAPI_STATE_SCHED, &n->state)) {
++			diag_ptrap_enter(pt);
++
+ 			work = n->poll(n, weight);
++			diag_ptrap_leave(pt, "napi", n->poll);
+ 			trace_napi_poll(n);
+ 		}
+ 

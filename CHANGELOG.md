@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- Unlock-without-lock trap (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0131 and option
+  `BR2_THINGINO_DIAG_PTRAP`. The stock preempt_count arithmetic stays; a conditional trap in every unlock and checks
+  around interrupt handlers, tasklets, timers, work, NAPI polls, RCU callbacks and ioctls record address, callers,
+  count, task and time, plus the thread_info words next to the count. Output in the kernel log, `/proc/diag_ptrap` and
+  the rstdiag record.
 - Exit-in-interrupt diagnostics (Lu-Fi/openimp#1083, diagnostics only, never release images): kernel patch 0130 on top
   of 0119. With `BR2_THINGINO_DIAG_STACKGUARD` the task, the raw thread_info and the preempt count are printed before
   "Aiee, killing interrupt handler!", and a non-zero preempt count of a task interrupted in user mode panics at once

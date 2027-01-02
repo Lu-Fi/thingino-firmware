@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- kernel 7.3 / T10, T20: /dev/rmem is mapped cached and its flush ioctl works,
+  as in kernel 3.10. The uncached mapping cost the encoder 10 to 16 ms per key
+  frame, and the ISP dropped frames (24.5 instead of 25 fps with two streams
+  on a Wyze Cam v2). rmem.cached=0 goes back. Other SoCs keep the uncached
+  mapping. The heartbeat daemon of the web UI runs at nice 19, so its process
+  bursts no longer cost frames (Lu-Fi/openimp#2785).
+
 - kernel 7 / thingino-soc-vpu (T20, shared scheduler also used by T23): a
   kill -9 of a streaming encoder no longer leaves the process spinning in the
   kernel. The VPU job wait is killable and stops the core on a fatal signal,

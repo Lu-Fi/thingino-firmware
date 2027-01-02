@@ -14,7 +14,8 @@ start() {
 	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
 		return 0
 	fi
-	heartbeat_loop &
+	# the payload starts many processes: they must not hold up the encoder
+	nice -n 19 "$0" run &
 	echo $! >"$PIDFILE"
 }
 
@@ -40,6 +41,7 @@ heartbeat_loop() {
 case "$1" in
 	start) start ;;
 	stop) stop ;;
+	run) heartbeat_loop ;;
 	restart)
 		stop
 		sleep 1

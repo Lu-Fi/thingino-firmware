@@ -1,0 +1,198 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] misc: rmem: map the region cached on the T10 and T20
+
+The vendor kernels map /dev/rmem cached and serve the flush ioctl
+(3.10.14, drivers/misc/rmem.c: _CACHE_CACHABLE_NONCOHERENT). The 7.3 port
+mapped it uncached and the ioctl did nothing. libimp reads every encoded
+frame from that mapping, and on a T20 (Wyze Cam v2, 1080p H.264) the copy
+of a key frame took 10 to 16 ms of CPU time. The capture buffer came back
+after the ISP needed it, so the ISP dropped a frame at about every second
+key frame: 24.5 instead of 25 fps with two streams.
+
+Map the region cached and do the cache maintenance of the ioctl on the
+KSEG0 alias. A range larger than the caches is served by one pass over
+them, as dma_cache_sync() did. Encoder CPU time on the T20 goes from
+6.7 % to 3.4 %.
+
+Only the T10 and T20 get it by default. The flush ioctls of the T31 AVPU
+and IPU drivers are still empty, so the vendor libimp depends on the
+uncached mapping there. rmem.cached=1 or 0 overrides the choice.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+
+---
+--- a/drivers/misc/rmem.c
++++ b/drivers/misc/rmem.c
+@@ -6,15 +6,26 @@
+  * the ioctl to keep the non-coherent mapping in sync.  The region
+  * itself is reserved by the "rmem=" boot argument; this driver only
+  * exposes it to user space.
++ *
++ * The vendor kernels map the region cached.  Uncached reads cost the
++ * encoder 10 to 16 ms of CPU time per key frame on a T20.
+  */
+ 
++#include <linux/dma-direction.h>
+ #include <linux/fs.h>
+ #include <linux/io.h>
+ #include <linux/miscdevice.h>
+ #include <linux/mm.h>
++#include <linux/mmap_lock.h>
+ #include <linux/module.h>
++#include <linux/of.h>
++#include <linux/sched.h>
++#include <linux/sizes.h>
+ #include <linux/uaccess.h>
++#include <asm/addrspace.h>
++#include <asm/cpu-info.h>
+ #include <asm/pgtable.h>
++#include <asm/r4kcache.h>
+ 
+ #define RMEM_MAGIC			'r'
+ #define RMEM_CMD_FLUSH_CACHE		_IOWR(RMEM_MAGIC, 0, struct rmem_flush_cache_info)
+@@ -35,14 +46,78 @@
+ 	return 0;
+ }
+ 
++/* exported by arch/mips/mm/c-r4k.c, not declared in a header */
++extern void (*r4k_blast_dcache)(void);
++
++/* -1: cached on the SoCs whose drivers all do their cache maintenance */
++static int cached = -1;
++module_param(cached, int, 0444);
++MODULE_PARM_DESC(cached, "map the region cached (1), uncached (0), by SoC (-1, default)");
++
++/* the whole caches, as the vendor's dma_cache_sync() does for a large range */
++static bool rmem_blast_all(size_t len)
++{
++	struct cpuinfo_mips *c = &cpu_data[0];
++
++	if (IS_ENABLED(CONFIG_SMP) ||
++	    c->scache.flags & MIPS_CACHE_NOT_PRESENT ||
++	    c->scache.linesz != 32 ||
++	    len < c->dcache.waysize * c->dcache.ways ||
++	    len < c->scache.waysize * c->scache.ways)
++		return false;
++
++	preempt_disable();
++	r4k_blast_dcache();
++	blast_scache32();
++	preempt_enable();
++	__sync();
++	return true;
++}
++
+ /*
+- * The mapping is uncached, so the buffer is coherent with the ISP DMA
+- * engines and no cache maintenance is required.  Keep the ioctl so the
+- * libimp allocator's ABI is complete.
++ * The cache operations run on the KSEG0 alias: no TLB entry needed, no
++ * fault possible.  A way of the L1 D-cache is one page, the index is the same.
+  */
++static void rmem_sync(phys_addr_t pa, size_t len, unsigned int dir)
++{
++	unsigned long start = CKSEG0ADDR(pa), end = start + len;
++	unsigned long line = max(cpu_dcache_line_size(), cpu_scache_line_size());
++
++	if (rmem_blast_all(len))
++		return;
++
++	if (dir != DMA_FROM_DEVICE) {
++		dma_cache_wback_inv(start, len);
++		return;
++	}
++
++	/* a line at either edge also holds bytes of a neighbour */
++	if (!IS_ALIGNED(start, line))
++		dma_cache_wback_inv(ALIGN_DOWN(start, line), line);
++	if (!IS_ALIGNED(end, line))
++		dma_cache_wback_inv(ALIGN_DOWN(end, line), line);
++	start = ALIGN(start, line);
++	end = ALIGN_DOWN(end, line);
++	if (start < end)
++		dma_cache_inv(start, end - start);
++}
++
++/* dirty lines must not outlive the mapping */
++static void rmem_vma_close(struct vm_area_struct *vma)
++{
++	rmem_sync((phys_addr_t)vma->vm_pgoff << PAGE_SHIFT,
++		  vma->vm_end - vma->vm_start, DMA_BIDIRECTIONAL);
++}
++
++static const struct vm_operations_struct rmem_vm_ops = {
++	.close = rmem_vma_close,
++};
++
+ static long rmem_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+ 	struct rmem_flush_cache_info info;
++	struct vm_area_struct *vma;
++	long ret = 0;
+ 
+ 	if (cmd != RMEM_CMD_FLUSH_CACHE)
+ 		return -EINVAL;
+@@ -50,15 +125,42 @@
+ 	if (copy_from_user(&info, (void __user *)arg, sizeof(info)))
+ 		return -EFAULT;
+ 
+-	return 0;
++	/* nothing is cached in an uncached mapping */
++	if (!cached || !info.len)
++		return 0;
++
++	if (info.dir > DMA_FROM_DEVICE)
++		return -EINVAL;
++
++	mmap_read_lock(current->mm);
++	vma = vma_lookup(current->mm, info.addr);
++	if (!vma || info.len > vma->vm_end - info.addr)
++		ret = -EFAULT;
++	else if (vma->vm_ops == &rmem_vm_ops)
++		rmem_sync(((phys_addr_t)vma->vm_pgoff << PAGE_SHIFT) +
++			  (info.addr - vma->vm_start), info.len, info.dir);
++	else if (vma->vm_file != filp)
++		ret = -EINVAL;
++	mmap_read_unlock(current->mm);
++
++	return ret;
+ }
+ 
+ static int rmem_mmap(struct file *file, struct vm_area_struct *vma)
+ {
++	phys_addr_t start = (phys_addr_t)vma->vm_pgoff << PAGE_SHIFT;
++	unsigned long len = vma->vm_end - vma->vm_start;
++
+ 	vm_flags_set(vma, VM_IO);
+ 
+ 	pgprot_val(vma->vm_page_prot) &= ~_CACHE_MASK;
+-	pgprot_val(vma->vm_page_prot) |= _CACHE_UNCACHED;
++	/* the SoC registers start at 256 MB */
++	if (cached && start < SZ_256M && len <= SZ_256M - start) {
++		pgprot_val(vma->vm_page_prot) |= _page_cachable_default;
++		vma->vm_ops = &rmem_vm_ops;
++	} else {
++		pgprot_val(vma->vm_page_prot) |= _CACHE_UNCACHED;
++	}
+ 
+ 	if (io_remap_pfn_range(vma, vma->vm_start, vma->vm_pgoff,
+ 			       vma->vm_end - vma->vm_start,
+@@ -85,6 +187,17 @@
+ 
+ static int __init rmem_init(void)
+ {
++	/*
++	 * The flush ioctls of the T31 AVPU and IPU drivers do nothing yet,
++	 * the vendor libimp needs the uncached mapping there.
++	 */
++	if (cached < 0)
++		cached = of_machine_is_compatible("ingenic,t10") ||
++			 of_machine_is_compatible("ingenic,t20");
++	/* a cached mapping must not alias in the L1 D-cache */
++	if (cpu_data[0].dcache.flags & MIPS_CACHE_ALIASES)
++		cached = 0;
++
+ 	return misc_register(&rmem_mdev);
+ }
+ 

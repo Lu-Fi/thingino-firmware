@@ -1,0 +1,34 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] clocksource: ingenic-ost: register before the drivers
+
+Until the 32 bit ingenic-ost is there, only the 16 bit clocksource of
+ingenic-timer runs. It wraps after 43 ms at 1.5 MHz (2.7 ms at 24 MHz), and
+the kernel carries the time forward at a tick. So a longer stretch with
+interrupts off loses time, and at 24 MHz the time stood still: the msleep()
+in the probe of a built-in sensor driver never returned.
+
+ingenic-ost registers in a device_initcall, and the link order puts the
+sensor drivers before it. Register it in a subsys_initcall. The device tree
+devices exist since arch_initcall_sync, and its clocks come from the early
+CGU and TCU setup.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/clocksource/ingenic-ost.c
++++ b/drivers/clocksource/ingenic-ost.c
+@@ -181,4 +181,14 @@
+ 		.of_match_table = ingenic_ost_of_match,
+ 	},
+ };
+-builtin_platform_driver_probe(ingenic_ost_driver, ingenic_ost_probe);
++
++/*
++ * Until this clocksource is there, only the 16 bit one of ingenic-timer runs.
++ * It wraps within a few ticks, so come before the device_initcall drivers:
++ * some of them sleep in their probe.
++ */
++static int __init ingenic_ost_init(void)
++{
++	return platform_driver_probe(&ingenic_ost_driver, ingenic_ost_probe);
++}
++subsys_initcall(ingenic_ost_init);

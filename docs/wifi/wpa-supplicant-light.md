@@ -35,12 +35,11 @@ the override appends the backend lines.
 
 Decisions:
 
-- Syslog: `S38wpa_supplicant` starts wpa_supplicant with `-B` and without
-  `-s`, so the default build compiles `DEBUG_SYSLOG` but never uses it.
-  The light build drops both the syslog code and all debug strings; the
-  init script needs no change. Do not add `-s`: without `DEBUG_SYSLOG`
-  wpa_supplicant rejects the option and does not start. Connection events
-  still reach `wpa_cli` monitors over the control interface.
+- Syslog: the light build drops the syslog code and all debug strings, so
+  wpa_supplicant does not know `-s` and would not start with it.
+  `S38wpa_supplicant` passes `-s` for the setup access point only when the
+  program lists the option. Connection events still reach `wpa_cli` monitors
+  over the control interface.
 - Config write-back stays in the build: `/sbin/wlan` writes
   `update_config=1`, and wpa_supplicant refuses the whole file when it is
   built with `CONFIG_NO_CONFIG_WRITE`.

@@ -298,10 +298,13 @@ prepare_portal() {
 	WPAEOF
 
 	log "Start wpa_supplicant"
-	# shellcheck disable=SC2086 # DAEMON_ARGS holds flags that must word-split
 	# -s: send wpa_supplicant's own log to syslogd, so an AP bring-up
 	# failure is visible remotely and not only on the serial console.
-	start-stop-daemon -S -x $DAEMON_FULL -- $DAEMON_ARGS -s -c "$PORTAL_CONF" 2>&1
+	# The light build has no -s and would not start with it.
+	syslog_arg=
+	$DAEMON_FULL -h 2>&1 | grep -q '^ *-s = ' && syslog_arg=-s
+	# shellcheck disable=SC2086 # DAEMON_ARGS holds flags that must word-split
+	start-stop-daemon -S -x $DAEMON_FULL -- $DAEMON_ARGS $syslog_arg -c "$PORTAL_CONF" 2>&1
 
 	log "Set $PORTAL_MODE_FLAG"
 	touch "$PORTAL_MODE_FLAG"

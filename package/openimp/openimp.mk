@@ -9,7 +9,12 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # next, pinned to the commit #2026's T41 open-tx-isp bridge was tested
 # with. The T20 standard S_FMT ABI and S_CROP ENOTTY fixes (ba36fccd) are
 # included, so the T20 package patches stay gone.
+ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+# The T20 pairs with its own open-tx-isp pin.
+OPENIMP_VERSION = 74f0c5beeb2bb8b297c8c7f55a66a9c1709f5801
+else
 OPENIMP_VERSION = cd7ec4af5efee5f9a995294ca9ed260ceab81ca5
+endif
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
 # license file for legal-info to collect.

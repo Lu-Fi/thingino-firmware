@@ -65,8 +65,8 @@
 				bus-type = <5>; /* V4L2_MBUS_PARALLEL */
 				bus-width = <10>;
 				data-shift = <0>;
-				hsync-active = <0>;
-				vsync-active = <0>;
+				hsync-active = <1>;
+				vsync-active = <1>;
 				pclk-sample = <1>;
 			};
 		};

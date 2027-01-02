@@ -10,7 +10,25 @@ OPEN_TX_ISP_SITE_METHOD = git
 # by the 0042-0044 patches in this directory.
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 OPEN_TX_ISP_SITE_BRANCH = next
+ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+# The T20 is on a newer next, which has the 7.x port and the V4L2 sensor
+# bridge: no T20 delta here. The patches of this pin are in the directory of
+# its name; buildroot then leaves the ones in this directory alone.
+OPEN_TX_ISP_VERSION = 91810dc45143b192e207602db20b8cdd73d61205
+# The 7.x port builds against the SDK's 7.x tree, which the submodule of the
+# pin does not have yet. The branch has the set_fmt fix for 7.3.
+OPEN_TX_ISP_SDK7_VERSION = 3d1d0ed644bca79201f1f627656c702116d3b278
+OPEN_TX_ISP_EXTRA_DOWNLOADS = https://github.com/Lu-Fi/thingino-ingenic-sdk/archive/$(OPEN_TX_ISP_SDK7_VERSION).tar.gz
+define OPEN_TX_ISP_EXTRACT_SDK7
+	mkdir -p $(@D)/external/ingenic-sdk
+	$(TAR) -xzf $(OPEN_TX_ISP_DL_DIR)/$(OPEN_TX_ISP_SDK7_VERSION).tar.gz \
+		-C $(@D)/external/ingenic-sdk --strip-components=1 \
+		thingino-ingenic-sdk-$(OPEN_TX_ISP_SDK7_VERSION)/7.x
+endef
+OPEN_TX_ISP_POST_EXTRACT_HOOKS += OPEN_TX_ISP_EXTRACT_SDK7
+else
 OPEN_TX_ISP_VERSION = b1257a8f1f95807a2172db070ef65b8d22705f0b
+endif
 # external/ingenic-sdk carries the per-SoC sensor IQ tuning blobs
 # (sensor-iq/<soc>/<model>.bin) installed by the open path; see the sensor IQ
 # section below.
@@ -23,7 +41,8 @@ OPEN_TX_ISP_LICENSE = GPL-3.0
 # The 0042-0044 series is the delta between next and the Thingino tree that
 # was device-proven on the T20 (and the T31 work next has not merged yet):
 # 0042 carries the T31/common changes (gain model, diagnostics, sinfo
-# hardening), 0043 the T20 7.x bring-up, and 0044 the T41 mainline port.
+# hardening), and 0044 the T41 mainline port. 0043 and 0048 are the old T20
+# bring-up, unused since the T20 has its own pin.
 # 0045 and 0052 are 7.x fixes on top of the 0044 port (they touch files or
 # function bodies that only 0044 creates). The T20 crop/vb2 fixes and the T41
 # mainline sensor bridge are in next (guarded for 7.x), not patched here.

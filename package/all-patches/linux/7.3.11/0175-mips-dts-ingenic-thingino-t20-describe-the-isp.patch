@@ -1,0 +1,49 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] mips: dts: ingenic: thingino-t20: describe the T20 ISP
+
+The node carried the T31's compatible and no resources: the T20 driver had
+its own table of addresses and interrupts. open-tx-isp takes the interrupt,
+the clocks and the ispmem region from an "ingenic,t20-isp" node now, as on
+the 7.4 tree.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/thingino-t20.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t20.dts
+@@ -20,6 +20,19 @@
+ 		reg = <0x0 0x8000000>;
+ 	};
+ 
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		/* placed and enabled by the boot loader's ispmem= */
++		ispmem: ispmem@5f00000 {
++			reg = <0x5f00000 0xb00000>;
++			no-map;
++			status = "disabled";
++		};
++	};
++
+ 	vpu: vpu@13200000 {
+ 		compatible = "ingenic,t20-vpu";
+ 		reg = <0x13200000 0x100000>;
+@@ -31,8 +44,15 @@
+ 	};
+ 
+ 	isp: isp@13300000 {
+-		compatible = "ingenic,t31-isp";
++		compatible = "ingenic,t20-isp";
+ 		reg = <0x13300000 0x100000>;
++		interrupt-parent = <&intc>;
++		interrupts = <29>;
++		clocks = <&cgu T31_CLK_ISP>, <&cgu T31_CLK_ISP>,
++			 <&cgu T31_CLK_MIPI_CSI>;
++		clock-names = "cgu_isp", "isp", "csi";
++		memory-region = <&ispmem>;
++		memory-region-names = "ispmem";
+ 		status = "okay";
+ 	};
+ 

@@ -4,6 +4,17 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- kernel 7.3 / T10: the USB PHY is set up with the T10 sequence (16 bit, reset
+  held 1 ms) and the controller core is reset after it, as in kernel 3.10.
+  Before, it got the T20 sequence and the USB Wi-Fi could not answer
+  (Lu-Fi/openimp#2791).
+
+- kernel 7.3 / T-series: the system timers run at 1.5 MHz, so the delay loop is
+  calibrated correctly. udelay() waited only 27 % of the time
+  (Lu-Fi/openimp#2787).
+
+- kernel 7.3 / T31: open-tx-isp and openimp from the same next as T10 and T20.
+
 - kernel 7.3 / T10, T20: /dev/rmem is mapped cached and its flush ioctl works,
   as in kernel 3.10. The uncached mapping cost the encoder 10 to 16 ms per key
   frame, and the ISP dropped frames (24.5 instead of 25 fps with two streams

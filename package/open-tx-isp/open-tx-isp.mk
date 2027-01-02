@@ -10,11 +10,11 @@ OPEN_TX_ISP_SITE_METHOD = git
 # by the 0042-0044 patches in this directory.
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 OPEN_TX_ISP_SITE_BRANCH = next
-ifneq ($(filter t10-7.3.11 t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
-# The T10 and T20 are on a newer next, which has the 7.x port and the V4L2 sensor
-# bridge: no T20 delta here. The patches of this pin are in the directory of
+ifneq ($(filter t10-7.3.11 t20-7.3.11 t31-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+# The T10, T20 and T31 are on a newer next, which has the 7.x port and the V4L2
+# sensor bridge: no delta here. The patches of this pin are in the directory of
 # its name; buildroot then leaves the ones in this directory alone.
-OPEN_TX_ISP_VERSION = 35e88ae1473986437ce659d65e210f686cc1153f
+OPEN_TX_ISP_VERSION = 7c744e8c45ea40b6563f5e39858982260e8e87c7
 # The 7.x port builds against the SDK's 7.x tree, which the submodule of the
 # pin does not have yet. The branch has the set_fmt fix for 7.3.
 OPEN_TX_ISP_SDK7_VERSION = 3d1d0ed644bca79201f1f627656c702116d3b278
@@ -54,7 +54,7 @@ OPEN_TX_ISP_LICENSE = GPL-3.0
 # sensors from sensor-src/<soc>/. 3.10/4.4 keep using the SDK sensor module.
 ifneq ($(filter 5.15.170 7.3.11,$(KERNEL_VERSION)),)
 OPEN_TX_ISP_DEPENDENCIES = linux
-ifneq ($(filter t10 t20,$(SOC_FAMILY)),)
+ifneq ($(filter t10 t20 t31-7.3.11,$(SOC_FAMILY) $(SOC_FAMILY)-$(KERNEL_VERSION)),)
 # sensors through the mainline V4L2 drivers
 OPEN_TX_ISP_MODULE_SUBDIRS = driver/$(SOC_FAMILY)
 else ifeq ($(SOC_FAMILY),t41)

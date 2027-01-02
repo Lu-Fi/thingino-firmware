@@ -1,0 +1,192 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] phy: ingenic-usb: add the T10
+
+The T-series sequence is the one of the T20 and later: 8 bit UTMI, bits 8, 9
+and 30 of USBPCR1 set, the PHY reset held for 5 us. The T10 needs the 16 bit
+interface, leaves suspend first and has its reset held for 1 ms. With the
+wrong width no USB device answers, and the T10 cameras have their Wi-Fi there.
+
+The dwc2 driver leaves out every core reset on Ingenic chips, because it
+hangs the bus of the later ones. The T10 needs it to take over the width
+set in GUSBCFG, and its vendor kernel does it, so reset there.
+
+Steps and values from the vendor 3.10 kernel, soc-t10/common/cpm_usb.c. The
+7.4 tree has the same in t10_usb_phy_setup().
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/phy/ingenic/phy-ingenic-usb.c
++++ b/drivers/phy/ingenic/phy-ingenic-usb.c
+@@ -87,6 +87,7 @@
+ 	void (*usb_phy_init)(struct phy *phy);
+ 	bool handles_por;
+ 	bool early_reset;
++	bool t10_sequence;
+ 	s32 srbc_delta;
+ };
+ 
+@@ -311,6 +312,13 @@
+ 	.srbc_delta = -0x08,
+ };
+ 
++static const struct ingenic_soc_info t10_soc_info = {
++	.usb_phy_init = t_series_usb_phy_init,
++	.handles_por = true,
++	.t10_sequence = true,
++	.srbc_delta = -0x08,
++};
++
+ static const struct ingenic_soc_info t41_soc_info = {
+ 	.usb_phy_init = t_series_usb_phy_init,
+ 	.handles_por = true,
+@@ -353,6 +361,44 @@
+ static const struct ingenic_soc_info x2000_soc_info = {
+ 	.usb_phy_init = x2000_usb_phy_init,
+ };
++
++/*
++ * The T10 PHY talks to the controller over 16 bits at 30 MHz, the T20 and
++ * later ones over 8 bits at 60 MHz. It leaves suspend before it is set up,
++ * and its reset is held for 1 ms. Same steps as the vendor kernel.
++ */
++static void t10_usb_phy_setup(void __iomem *base, void __iomem *reg_opcr,
++			      void __iomem *reg_srbc)
++{
++	u32 reg;
++
++	__raw_writel(__raw_readl(reg_srbc) | BIT(12), reg_srbc);
++	udelay(10);
++	__raw_writel(__raw_readl(reg_srbc) & ~BIT(12), reg_srbc);
++
++	reg = __raw_readl(base + REG_USBPCR1_OFFSET);
++	reg |= USBPCR1_DPPD | USBPCR1_DMPD | USBPCR1_WORD_IF_16BIT;
++	reg &= ~(0x7 << 23);
++	reg |= 5 << 23;
++	__raw_writel(reg, base + REG_USBPCR1_OFFSET);
++
++	__raw_writel(__raw_readl(reg_opcr) | BIT(7), reg_opcr);
++	udelay(45);
++
++	__raw_writel(0, base + REG_USBVBFIL_OFFSET);
++	reg = __raw_readl(base + REG_USBRDT_OFFSET);
++	reg &= ~(USBRDT_VBFIL_LD_EN | GENMASK(22, 0));
++	reg |= 0x96;
++	__raw_writel(reg, base + REG_USBRDT_OFFSET);
++	__raw_writel(reg | USBRDT_VBFIL_LD_EN, base + REG_USBRDT_OFFSET);
++
++	/* 0x83803857 without the forced VBUS: host and ID pin */
++	reg = USBPCR_USB_MODE | USBPCR_COMMONONN | 0x3857;
++	__raw_writel(reg | USBPCR_POR, base + REG_USBPCR_OFFSET);
++	mdelay(1);
++	__raw_writel(reg, base + REG_USBPCR_OFFSET);
++	mdelay(1);
++}
+ 
+ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+ {
+@@ -422,6 +468,11 @@
+ 		 */
+ 		__raw_writel(__raw_readl(priv->base - 0x1c) & ~BIT(3),
+ 			     priv->base - 0x1c);
++
++		if (priv->soc_info->t10_sequence) {
++			t10_usb_phy_setup(priv->base, reg_opcr, reg_srbc);
++			goto setup_done;
++		}
+ 
+ 		/*
+ 		 * The T41 must have its OTG core reset after the clock is on
+@@ -485,6 +536,7 @@
+ 		}
+ 	}
+ 
++setup_done:
+ 	provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
+ 
+ 	return PTR_ERR_OR_ZERO(provider);
+@@ -495,6 +547,7 @@
+ 	{ .compatible = "ingenic,jz4775-phy", .data = &jz4775_soc_info },
+ 	{ .compatible = "ingenic,jz4780-phy", .data = &jz4780_soc_info },
+ 	{ .compatible = "ingenic,x1000-phy", .data = &x1000_soc_info },
++	{ .compatible = "ingenic,t10-phy", .data = &t10_soc_info },
+ 	{ .compatible = "ingenic,t31-phy", .data = &t_series_soc_info },
+ 	{ .compatible = "ingenic,t41-phy", .data = &t41_soc_info },
+ 	{ .compatible = "ingenic,x1830-phy", .data = &x1830_soc_info },
+--- a/drivers/usb/dwc2/core.c
++++ b/drivers/usb/dwc2/core.c
+@@ -12,6 +12,7 @@
+  */
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/moduleparam.h>
+ #include <linux/spinlock.h>
+ #include <linux/interrupt.h>
+@@ -391,6 +392,17 @@
+ 	else
+ 		return dwc2_gadget_exit_hibernation(hsotg, rem_wakeup, reset);
+ }
++
++#ifdef CONFIG_MACH_INGENIC
++/*
++ * The T10 resets its core as the vendor kernel does: its PHY works with 16
++ * bits, and the core takes the new width over with a reset.
++ */
++static bool dwc2_ingenic_no_soft_reset(struct dwc2_hsotg *hsotg)
++{
++	return !of_device_is_compatible(hsotg->dev->of_node, "ingenic,t10-otg");
++}
++#endif
+ 
+ /*
+  * Do core a soft reset of the core.  Be careful with this because it
+@@ -431,10 +443,12 @@
+ 	 * reset by SRBC in the phy-ingenic-usb probe, so the GRSTCTL
+ 	 * dance and the AHBIDLE wait are unnecessary.
+ 	 */
+-	dwc2_clear_fifo_map(hsotg);
+-	if (wait_for_host_mode && !skip_wait)
+-		dwc2_wait_for_mode(hsotg, true);
+-	return 0;
++	if (dwc2_ingenic_no_soft_reset(hsotg)) {
++		dwc2_clear_fifo_map(hsotg);
++		if (wait_for_host_mode && !skip_wait)
++			dwc2_wait_for_mode(hsotg, true);
++		return 0;
++	}
+ #endif
+ 
+ 	/* Core Soft Reset */
+@@ -939,7 +953,7 @@
+ 	u32 i;
+ 
+ #ifdef CONFIG_MACH_INGENIC
+-	if (offset == GRSTCTL) {
++	if (offset == GRSTCTL && dwc2_ingenic_no_soft_reset(hsotg)) {
+ 		udelay(10);
+ 		return 0;
+ 	}
+@@ -968,7 +982,7 @@
+ 	u32 i;
+ 
+ #ifdef CONFIG_MACH_INGENIC
+-	if (offset == GRSTCTL) {
++	if (offset == GRSTCTL && dwc2_ingenic_no_soft_reset(hsotg)) {
+ 		udelay(10);
+ 		return 0;
+ 	}
+--- a/arch/mips/boot/dts/ingenic/t10.dtsi
++++ b/arch/mips/boot/dts/ingenic/t10.dtsi
+@@ -16,3 +16,12 @@
+ &codec {
+ 	compatible = "ingenic,t20-codec";
+ };
++
++/* 16 bit UTMI, with its own start sequence */
++&otg_phy {
++	compatible = "ingenic,t10-phy";
++};
++
++&otg {
++	compatible = "ingenic,t10-otg", "ingenic,x1830-otg";
++};

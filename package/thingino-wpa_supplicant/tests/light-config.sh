@@ -25,6 +25,11 @@ if grep -q '^CONFIG_NO_STDOUT_DEBUG=y' "$light" &&
 	grep -qE 'DAEMON_ARGS.* -s ' package/wifi/files/S38wpa_supplicant.in; then
 	fail "S38wpa_supplicant passes -s, the light build has none"
 fi
+if grep -q '^CONFIG_NO_STDOUT_DEBUG=y' "$light" &&
+	grep -q 'DAEMON_ARGS -dd' package/wifi/files/S38wpa_supplicant.in &&
+	! grep -q "grep -q '^ \*-d = '" package/wifi/files/S38wpa_supplicant.in; then
+	fail "S38wpa_supplicant passes -dd unchecked, the light build has no -d"
+fi
 
 [ $rc = 0 ] && echo "light-config: ok"
 exit $rc

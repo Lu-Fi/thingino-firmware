@@ -74,7 +74,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
   short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
   mode for the setup portal, bgscan simple, the control interface; no P2P,
-  WPS, autoscan, debug output or config write-back. The backend is a choice:
+  WPS, autoscan or debug output. The backend is a choice:
   mbedtls (default, adds SAE/WPA3-Personal, OpenWrt hostapd mbedtls patches
   110-149 by Glenn Strauss, David Bauer and Karsten Sperling) or internal (WPA2-PSK only). libnl is trimmed to
   libnl-3 + libnl-genl-3 unless a target program links more. Builds without

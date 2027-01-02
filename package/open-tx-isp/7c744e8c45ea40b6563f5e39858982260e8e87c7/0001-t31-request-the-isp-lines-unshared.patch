@@ -1,0 +1,29 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] t31: request the ISP lines unshared on Linux 7
+
+The lines are requested disabled (IRQ_NOAUTOEN) until the stream starts.
+Linux 7 warns when such a request is also marked as shared
+(kernel/irq/manage.c, WARN_ON_ONCE with a call trace at every module load).
+Each line has one user, so leave the flag out there; 3.10 and 4.4 keep it.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/driver/t31/tx_isp_subdev.c
++++ b/driver/t31/tx_isp_subdev.c
+@@ -713,10 +713,15 @@
+ 	 * are not exported on 3.10 without SPARSE_IRQ, so test the line state).
+ 	 */
+ 	irq_set_status_flags(irq_num, IRQ_NOAUTOEN);
++	/*
++	 * The line stays off until the stream starts. Linux 7 warns when such
++	 * a request is marked as shared; each line has one user here.
++	 */
+ 	ret = request_threaded_irq(irq_num,
+ 					   isp_irq_handle,
+ 					   NULL,
+-					   IRQF_SHARED,
++					   LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) ?
++						0 : IRQF_SHARED,
+ 					   dev_name(&pdev->dev),
+ 					   irq_info);
+ 	irq_clear_status_flags(irq_num, IRQ_NOAUTOEN);

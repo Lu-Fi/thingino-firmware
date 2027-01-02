@@ -1,1 +1,1 @@
-Patches for the T20 pin of open-tx-isp.mk; none are needed today.
+Patches for the T10, T20 and T31 pin of open-tx-isp.mk. 0001 goes into next.

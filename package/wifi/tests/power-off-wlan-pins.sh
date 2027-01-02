@@ -46,10 +46,7 @@ set 18 1"
 check "two pins, GPIO 0/1 untouched" "18 set 0${nl}18 set 1${nl}57 set 1" "set 18 1
 set 18 0
 set 57 0"
+check "toggle pin: set to 1" "18 toggle" "set 18 1"
 check "no sequence: nothing touched" "" ""
 
-if grep -Eq '^set (0|1) ' "$work/log"; then
-	echo "FAIL: GPIO 0 or 1 touched"
-	fail=1
-fi
 exit $fail

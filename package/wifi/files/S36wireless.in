@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2034,SC2086,SC2154,SC2295,SC2317,SC3026,SC3043
+# shellcheck disable=SC2018,SC2019,SC2034,SC2046,SC2086,SC2154,SC2295,SC2317,SC3026,SC3043
 
 # shellcheck source=/dev/null
 . /etc/init.d/lib-log
@@ -258,6 +258,47 @@ apply_wlan_sequence() {
 	EOF
 }
 
+# Chip power pin of a board with gpio.wlan toggle:true -> "pin on off"
+wlan_power_pins() {
+	local base=gpio.wlan pin al on
+	bool_is_true "$(jct "$WLAN_CONFIG_JSON" get $base.toggle 2>/dev/null)" || return 1
+	pin=$(jct "$WLAN_CONFIG_JSON" get $base.pin 2>/dev/null) || return 1
+	case "$pin" in '' | *[!0-9]*) return 1 ;; esac
+	al=$(jct "$WLAN_CONFIG_JSON" get $base.active_low 2>/dev/null)
+	if bool_is_true "$al"; then on=0; else on=1; fi
+	printf '%s %s %s\n' "$pin" "$on" $((1 - on))
+}
+
+wlan_iface_up() {
+	local n=$(($1 * 10))
+	while [ "$n" -gt 0 ]; do
+		[ -d /sys/class/net/$IFACE ] && return 0
+		n=$((n - 1))
+		sleep 0.1
+	done
+	return 1
+}
+
+# Driver out, chip off 5 s, chip on, driver in; at most 3 times
+wlan_power_retry() {
+	local try=1 pin on off
+	set -- $(wlan_power_pins) || return 1
+	pin=$1 on=$2 off=$3
+	while [ "$try" -le 3 ]; do
+		log -c 15 "$IFACE missing, power cycle try $try"
+		modprobe -r $WLAN_MODULE_NAME 2>/dev/null
+		gpio set "$pin" "$off"
+		sleep 5
+		gpio set "$pin" "$on"
+		sleep 0.5
+		modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS
+		wlan_iface_up 10 && return 0
+		try=$((try + 1))
+	done
+	log -c 15 "$IFACE still missing after 3 power cycles"
+	return 1
+}
+
 start() {
 	log -c 15 "Starting wireless interface"
 
@@ -347,6 +388,10 @@ start() {
 		modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS
 	fi
 
+	if ! wlan_iface_up 10; then
+		wlan_power_retry
+	fi
+
 	m=50 # limit to 5 seconds
 	while [ "$m" -gt 0 ]; do
 		grep -q $IFACE /proc/net/wireless && break
@@ -374,6 +419,11 @@ stop() {
 	log -c 15 "Stopping wireless interface"
 
 	ifdown $IFACE
+	# toggle boards: driver out, chip unpowered for the next boot
+	if set -- $(wlan_power_pins); then
+		modprobe -r $WLAN_MODULE_NAME 2>/dev/null
+		gpio set "$1" "$3"
+	fi
 	# play /usr/share/sounds/wifidisconnected.opus
 }
 

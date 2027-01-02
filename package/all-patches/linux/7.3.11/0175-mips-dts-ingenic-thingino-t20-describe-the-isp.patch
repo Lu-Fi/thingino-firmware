@@ -6,11 +6,23 @@ its own table of addresses and interrupts. open-tx-isp takes the interrupt,
 the clocks and the ispmem region from an "ingenic,t20-isp" node now, as on
 the 7.4 tree.
 
+The I2C buses get fixed numbers: i2c1 has another driver and probes first,
+so the sensor was on bus 1, and the streamer looks for it on bus 0.
+
 Signed-off-by: Lu-Fi <lutz@fiebach.de>
 ---
 --- a/arch/mips/boot/dts/ingenic/thingino-t20.dts
 +++ b/arch/mips/boot/dts/ingenic/thingino-t20.dts
-@@ -20,6 +20,19 @@
+@@ -9,6 +9,8 @@
+ 
+ 	aliases {
+ 		serial1 = &uart1;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
+ 	};
+ 
+ 	chosen {
+@@ -20,6 +22,19 @@
  		reg = <0x0 0x8000000>;
  	};
  
@@ -30,7 +42,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  	vpu: vpu@13200000 {
  		compatible = "ingenic,t20-vpu";
  		reg = <0x13200000 0x100000>;
-@@ -31,8 +44,15 @@
+@@ -31,8 +46,15 @@
  	};
  
  	isp: isp@13300000 {

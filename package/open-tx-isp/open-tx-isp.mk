@@ -14,7 +14,7 @@ ifneq ($(filter t10-7.3.11 t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
 # The T10 and T20 are on a newer next, which has the 7.x port and the V4L2 sensor
 # bridge: no T20 delta here. The patches of this pin are in the directory of
 # its name; buildroot then leaves the ones in this directory alone.
-OPEN_TX_ISP_VERSION = 5ee2a2528506ea9e65f3b51a0f09999e70fb2bf2
+OPEN_TX_ISP_VERSION = 35e88ae1473986437ce659d65e210f686cc1153f
 # The 7.x port builds against the SDK's 7.x tree, which the submodule of the
 # pin does not have yet. The branch has the set_fmt fix for 7.3.
 OPEN_TX_ISP_SDK7_VERSION = 3d1d0ed644bca79201f1f627656c702116d3b278
@@ -68,9 +68,9 @@ OPEN_TX_ISP_MODULE_SUBDIRS = driver/t23
 else
 OPEN_TX_ISP_MODULE_SUBDIRS = driver/$(SOC_FAMILY) sensor-src/$(SOC_FAMILY)
 endif
-# T31/T23 on kernel 7: /dev/ipu (OSD blend) comes from the open t31_ipu
+# T10, T20, T23 and T31 on kernel 7: /dev/ipu (OSD blend) comes from the open t31_ipu
 # module; the vendor 3.10 kernel keeps its built-in jz_ipu_v13.
-ifneq ($(filter t31-7.3.11 t23-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+ifneq ($(filter t10-7.3.11 t20-7.3.11 t23-7.3.11 t31-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
 OPEN_TX_ISP_MODULE_SUBDIRS += driver/ipu
 endif
 else
@@ -290,7 +290,7 @@ OPEN_TX_ISP_POST_INSTALL_TARGET_HOOKS += OPEN_TX_ISP_INSTALL_MODULES_D
 endif
 endif
 
-ifneq ($(filter t31-7.3.11 t23-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+ifneq ($(filter t10-7.3.11 t20-7.3.11 t23-7.3.11 t31-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
 define OPEN_TX_ISP_INSTALL_IPU_MODULES_D
 	$(INSTALL) -d $(TARGET_DIR)/etc/modules.d
 	echo "t31_ipu" > $(TARGET_DIR)/etc/modules.d/25-ipu

@@ -91,7 +91,8 @@ case "$WLAN_MODULE_NAME" in
 		DAEMON_ARGS="-D wext $DAEMON_ARGS"
 		;;
 esac
-if [ "true" = "${debug:-}" ]; then
+# The light build has no -d and would not start with it.
+if [ "true" = "${debug:-}" ] && $DAEMON_FULL -h 2>&1 | grep -q '^ *-d = '; then
 	DAEMON_ARGS="$DAEMON_ARGS -dd"
 fi
 

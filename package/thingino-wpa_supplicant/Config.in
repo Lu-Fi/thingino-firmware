@@ -41,8 +41,8 @@ config BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
 
 	  Dropped: P2P, WPS, Hotspot 2.0/Interworking, DPP, OWE, FILS,
 	  Suite B, Wi-Fi Display, autoscan, and syslog and stdout debug
-	  messages (CONFIG_NO_STDOUT_DEBUG: -d/-dd print nothing, -s is
-	  not accepted). CONFIG_NO_CONFIG_WRITE must stay off: it makes
+	  messages (CONFIG_NO_STDOUT_DEBUG: -d, -dd and -s are not
+	  accepted). CONFIG_NO_CONFIG_WRITE must stay off: it makes
 	  "update_config=1", which Thingino writes, a fatal error.
 
 	  The image keeps only libnl-3 and libnl-genl-3; the other libnl

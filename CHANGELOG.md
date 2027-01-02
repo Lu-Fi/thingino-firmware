@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- wifi: a `toggle` WLAN power pin in thingino.json is now held off for 1 s
+  before power-on and given 0.5 s after it, so the chip really resets before
+  the driver probes it. wpa_supplicant 2.12 gets the upstream hostap fix
+  "Do not stall after a connection failure with multiple networks" (with
+  several enabled networks the station could stay disconnected after the
+  first failure).
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the

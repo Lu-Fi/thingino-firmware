@@ -1,0 +1,29 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] mips: dts: ingenic: thingino-t10: add the IPU node
+
+The IPU at 0x13080000 (INTC 6) blends the OSD for OpenIMP through /dev/ipu.
+It is the jz_ipu_v13 of the T31; the vendor 3.10 kernel has it built in. The
+T10 has the ipu gate (CLKGR1 bit 2) and no ahb1 gate.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/thingino-t10.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t10.dts
+@@ -45,6 +45,17 @@
+ 		status = "okay";
+ 	};
+ 
++	/* IPU (OSD blend), /dev/ipu from open-tx-isp t31_ipu.ko; no ahb1 gate */
++	ipu: ipu@13080000 {
++		compatible = "ingenic,t10-ipu";
++		reg = <0x13080000 0x8000>;
++		interrupt-parent = <&intc>;
++		interrupts = <6>;
++		clocks = <&cgu T31_CLK_IPU>;
++		clock-names = "ipu";
++		status = "okay";
++	};
++
+ 	isp: isp@13300000 {
+ 		compatible = "ingenic,t10-isp";
+ 		reg = <0x13300000 0x100000>;

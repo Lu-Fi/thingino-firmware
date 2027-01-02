@@ -1,0 +1,104 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] clk: ingenic: t31: add the T10
+
+The T10 is a T20 without the VPLL. The source selects of its dividers have
+one bit, 31, where the T20 has two, and its SSI divider has the control bits
+one higher than the T31. The EL150 divider is the one of the encoder there.
+Start from the T20 table and correct these.
+
+The register layout is the one of drivers/clk/ingenic/t20-cgu.c in the 7.4
+tree (Alfonso Gamboa).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/clk/ingenic/t31-cgu.c
++++ b/drivers/clk/ingenic/t31-cgu.c
+@@ -329,9 +329,12 @@
+ 	return !!(readl(cgu->base + CGU_REG_T20_I2SCDR) & I2SCDR_CE);
+ }
+ 
++/* the T20 selects with bits 31:30, the T10 with bit 31 only */
++static unsigned int t20_i2s_sel_shift = 30;
++
+ static u8 t20_i2s_get_parent(struct clk_hw *hw)
+ {
+-	u32 sel = readl(cgu->base + CGU_REG_T20_I2SCDR) >> 30;
++	u32 sel = readl(cgu->base + CGU_REG_T20_I2SCDR) >> t20_i2s_sel_shift;
+ 
+ 	/* 2 and 3 both select the VPLL */
+ 	return sel > 2 ? 2 : sel;
+@@ -343,12 +346,12 @@
+ 	unsigned long flags;
+ 	u32 v;
+ 
+-	if (index > 2)
++	if (index > 2 || (index > 1 && t20_i2s_sel_shift > 30))
+ 		return -EINVAL;
+ 
+ 	spin_lock_irqsave(&cgu->lock, flags);
+ 	v = readl(reg) & ~GENMASK(31, 30);
+-	writel(v | ((u32)index << 30), reg);
++	writel(v | ((u32)index << t20_i2s_sel_shift), reg);
+ 	spin_unlock_irqrestore(&cgu->lock, flags);
+ 
+ 	return 0;
+@@ -808,6 +811,37 @@
+ 	},
+ };
+ 
++/*
++ * The T10 has no VPLL, and where the T20 has a two bit source select it has
++ * one bit, 31: SCLK_A or MPLL.  Its SSI divider has the control bits of the
++ * T20, one above those of the T31.
++ */
++static void __init t10_fix_clocks(struct ingenic_cgu_clk_info *clocks)
++{
++	static const unsigned int one_bit_mux[] = {
++		T31_CLK_MAC, T31_CLK_MSCMUX, T31_CLK_SSIPLL, T31_CLK_ISP,
++		T31_CLK_CIM, T31_CLK_VPU,
++	};
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(one_bit_mux); i++) {
++		struct ingenic_cgu_clk_info *info = &clocks[one_bit_mux[i]];
++
++		info->parents[2] = -1;
++		info->mux.shift = 31;
++		info->mux.bits = 1;
++	}
++	clocks[T31_CLK_SSIPLL].div.ce_bit = 29;
++	clocks[T31_CLK_SSIPLL].div.busy_bit = 28;
++	clocks[T31_CLK_SSIPLL].div.stop_bit = 27;
++	memset(&clocks[T31_CLK_VPLL], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_LCD], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_EL150], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_MIPI_CSI], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_RSA], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_RISCV], 0, sizeof(*clocks));
++}
++
+ static void __init t31_cgu_init(struct device_node *np)
+ {
+ 	const struct ingenic_cgu_clk_info *clocks = t31_cgu_clocks;
+@@ -824,7 +858,8 @@
+ 	 * T31 has two at 0x70/0x84), registered at T31_CLK_I2S_SPK.  The
+ 	 * T31_CLK_I2S_MIC slot stays empty on the T20.
+ 	 */
+-	if (of_device_is_compatible(of_root, "ingenic,t20")) {
++	if (of_device_is_compatible(of_root, "ingenic,t20") ||
++	    of_device_is_compatible(of_root, "ingenic,t10")) {
+ 		t20_clocks = kcalloc(T31_CLK_I2S_SPK + 1, sizeof(*t20_clocks),
+ 				     GFP_KERNEL);
+ 		if (!t20_clocks) {
+@@ -851,6 +886,11 @@
+ 				     T31_CLK_VPLL, -1 },
+ 			.custom = { &t20_i2s_ops },
+ 		};
++		if (of_device_is_compatible(of_root, "ingenic,t10")) {
++			t10_fix_clocks(t20_clocks);
++			t20_clocks[T31_CLK_I2S_SPK].parents[2] = -1;
++			t20_i2s_sel_shift = 31;
++		}
+ 		clocks = t20_clocks;
+ 		num_clocks = T31_CLK_I2S_SPK + 1;
+ 	}

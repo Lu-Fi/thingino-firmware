@@ -1,0 +1,154 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] mips: dts: ingenic: bring up the T10
+
+The T10 leaf only had UART, flash and SD card, and the clocks and pins of
+the T31. Describe it like the T20: pins, I2C, USB, eFuse, encoder, audio and
+the ISP node that open-tx-isp takes its interrupt, clocks and ispmem region
+from. The T10 has no CSI clock. The boot loader places ispmem.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/t10.dtsi
++++ b/arch/mips/boot/dts/ingenic/t10.dtsi
+@@ -5,3 +5,14 @@
+ 	compatible = "ingenic,t10";
+ 	model = "Ingenic T10";
+ };
++
++/* one I2S divider for playback and capture, as on the T20 */
++&aic {
++	clocks = <&cgu T31_CLK_AIC>,
++		 <&cgu T31_CLK_I2S_SPK>,
++		 <&cgu T31_CLK_I2S_SPK>;
++};
++
++&codec {
++	compatible = "ingenic,t20-codec";
++};
+--- a/arch/mips/boot/dts/ingenic/thingino-t10.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t10.dts
+@@ -7,15 +7,10 @@
+ 	compatible = "thingino,t10", "ingenic,t10";
+ 	model = "Thingino T10 Generic Board";
+ 
+-	aic_12m: aic-clock {
+-		compatible = "fixed-clock";
+-		#clock-cells = <0>;
+-		clock-frequency = <12000000>;
+-	};
+-
+-
+ 	aliases {
+ 		serial1 = &uart1;
++		i2c0 = &i2c0;
++		i2c1 = &i2c1;
+ 	};
+ 
+ 	chosen {
+@@ -24,10 +19,70 @@
+ 
+ 	memory@0 {
+ 		device_type = "memory";
+-		reg = <0x0 0x8000000>;
++		reg = <0x0 0x4000000>;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		/* placed and enabled by the boot loader's ispmem= */
++		ispmem: ispmem@2e00000 {
++			reg = <0x2e00000 0x400000>;
++			no-map;
++			status = "disabled";
++		};
++	};
++
++	vpu: vpu@13200000 {
++		compatible = "ingenic,t10-vpu", "ingenic,t20-vpu";
++		reg = <0x13200000 0x100000>;
++		interrupt-parent = <&intc>;
++		interrupts = <62>;
++		clocks = <&cgu T31_CLK_VPU>;
++		clock-names = "vpu";
++		status = "okay";
++	};
++
++	isp: isp@13300000 {
++		compatible = "ingenic,t10-isp";
++		reg = <0x13300000 0x100000>;
++		interrupt-parent = <&intc>;
++		interrupts = <29>;
++		clocks = <&cgu T31_CLK_ISP>, <&cgu T31_CLK_ISP>;
++		clock-names = "cgu_isp", "isp";
++		memory-region = <&ispmem>;
++		memory-region-names = "ispmem";
++		status = "okay";
++	};
++
++	sound {
++		compatible = "simple-audio-card";
++		simple-audio-card,name = "t10-aic";
++
++		simple-audio-card,dai-link@0 {
++			link-name = "t10-aic";
++			format = "i2s";
++			bitclock-master = <&dailink0_codec>;
++			frame-master = <&dailink0_codec>;
++
++			cpu {
++				sound-dai = <&aic>;
++			};
++
++			dailink0_codec: codec {
++				sound-dai = <&codec>;
++			};
++		};
+ 	};
+ };
+ 
++/* The T10 AIC captures both I2S slots: stereo-only capture */
++&aic {
++	compatible = "ingenic,t20-i2s", "ingenic,t31-i2s";
++};
++
+ &exclk {
+ 	clock-frequency = <24000000>;
+ };
+@@ -73,7 +128,34 @@
+ 	pinctrl-0 = <&pins_i2c1>;
+ };
+ 
++&efuse {
++	status = "okay";
++};
++
++&gpa {
++	compatible = "ingenic,t10-gpio";
++};
++
++&gpb {
++	compatible = "ingenic,t10-gpio";
++};
++
++&gpc {
++	compatible = "ingenic,t10-gpio";
++};
++
++&otg_phy {
++	status = "okay";
++};
++
++&otg {
++	status = "okay";
++	disable-over-current;
++};
++
+ &pinctrl {
++	compatible = "ingenic,t10-pinctrl";
++
+ 	pins_uart1: uart1 {
+ 		function = "uart1";
+ 		groups = "uart1-data-b";

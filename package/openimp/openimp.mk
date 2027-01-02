@@ -9,8 +9,8 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # next, pinned to the commit #2026's T41 open-tx-isp bridge was tested
 # with. The T20 standard S_FMT ABI and S_CROP ENOTTY fixes (ba36fccd) are
 # included, so the T20 package patches stay gone.
-ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
-# The T20 pairs with its own open-tx-isp pin.
+ifneq ($(filter t10-7.3.11 t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+# The T10 and T20 pair with their own open-tx-isp pin.
 OPENIMP_VERSION = 74f0c5beeb2bb8b297c8c7f55a66a9c1709f5801
 else
 OPENIMP_VERSION = cd7ec4af5efee5f9a995294ca9ed260ceab81ca5
@@ -29,6 +29,11 @@ endif
 
 OPENIMP_PLATFORM = $(shell echo $(SOC_FAMILY) | tr a-z A-Z)
 OPENIMP_PLATFORM_LOWER = $(shell echo $(SOC_FAMILY) | tr A-Z a-z)
+# the T10 has the T20's userspace interface
+ifeq ($(SOC_FAMILY),t10)
+OPENIMP_PLATFORM = T20
+OPENIMP_PLATFORM_LOWER = t20
+endif
 OPENIMP_TOOLCHAIN_PREFIX = $(patsubst %-,%,$(TARGET_CROSS))
 OPENIMP_OUTPUT_DIR = $(@D)/build/$(OPENIMP_PLATFORM_LOWER)
 

@@ -32,7 +32,6 @@ the override appends the backend lines.
 | P2P | no | yes (comes with AP support) |
 | autoscan | no | yes |
 | debug output (`-d`, `-dd`, `-s`) | no (`CONFIG_NO_STDOUT_DEBUG`, no `DEBUG_SYSLOG`) | yes |
-| config write-back (`wpa_cli save_config`) | no (`CONFIG_NO_CONFIG_WRITE`) | yes |
 
 Decisions:
 
@@ -42,11 +41,9 @@ Decisions:
   init script needs no change. Do not add `-s`: without `DEBUG_SYSLOG`
   wpa_supplicant rejects the option and does not start. Connection events
   still reach `wpa_cli` monitors over the control interface.
-- Config write-back: Thingino writes `/etc/wpa_supplicant.conf` itself
-  (`wlan`, the setup portal `api.cgi`, the webui network page); nothing
-  calls `save_config` or changes networks through wpa_supplicant, so the
-  light build leaves the writer out. `update_config=1` in the file is
-  accepted and has no effect.
+- Config write-back stays in the build: `/sbin/wlan` writes
+  `update_config=1`, and wpa_supplicant refuses the whole file when it is
+  built with `CONFIG_NO_CONFIG_WRITE`.
 - autoscan: no Thingino config or script sets `autoscan=`; roaming uses
   `bgscan="simple:..."`, which stays.
 

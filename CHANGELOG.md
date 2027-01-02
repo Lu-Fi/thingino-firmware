@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- kernel 7 / thingino-soc-vpu (T20, shared scheduler also used by T23): a
+  kill -9 of a streaming encoder no longer leaves the process spinning in the
+  kernel. The VPU job wait is killable and stops the core on a fatal signal,
+  close releases by file instead of by thread, free-list nodes are never
+  queued twice, user-supplied list pointers and the WOR_VPU_REG physical
+  address are validated, and an error interrupt ends the job wait at once
+  (same fixes as the kernel 3.10 patches 0097..0106 of the aperto branch; Lu-Fi/openimp#1947).
+  Not run on a camera with kernel 7.3 yet.
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the

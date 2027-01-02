@@ -1,0 +1,51 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] MIPS: dts: ingenic: t31, t23: system timers at 1.5 MHz
+
+Timer 0 makes the tick and timer 1 is the early clocksource. Both have 16
+bits and run at 24 MHz, so the longest period is 2.73 ms, but a tick at
+HZ=100 is 10 ms. Until high resolution timers start, every tick comes after
+2.73 ms. calibrate_delay() counts its loops in such a tick: a T20 gets 233
+BogoMIPS instead of 858, and udelay(), ndelay() and mdelay() wait only 27 %
+of the time in every driver. The clocksource wraps several times per tick,
+and an idle CPU wakes up more than 400 times a second.
+
+At 1.5 MHz the period is 43 ms. ci20.dts does the same with 750 kHz. The
+PWM channels, the watchdog and the OST have their own dividers. t10, t20,
+t21, t30, t32 and t33 include t31.dtsi.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/boot/dts/ingenic/t31.dtsi
++++ b/arch/mips/boot/dts/ingenic/t31.dtsi
+@@ -94,6 +94,14 @@
+ 			 <&cgu T31_CLK_PCLK>,
+ 			 <&cgu T31_CLK_TCU>;
+ 		clock-names = "rtc", "ext", "pclk", "tcu";
++
++		/*
++		 * System tick and early clocksource at 1.5 MHz. These timers
++		 * have 16 bits: at 24 MHz they end after 2.7 ms, shorter than
++		 * a tick at HZ=100, and udelay() is calibrated with that tick.
++		 */
++		assigned-clocks = <&tcu TCU_CLK_TIMER0>, <&tcu TCU_CLK_TIMER1>;
++		assigned-clock-rates = <1500000>, <1500000>;
+ 
+ 		interrupt-controller;
+ 		#interrupt-cells = <1>;
+--- a/arch/mips/boot/dts/ingenic/t23.dtsi
++++ b/arch/mips/boot/dts/ingenic/t23.dtsi
+@@ -95,6 +95,14 @@
+ 			 <&cgu T23_CLK_PCLK>,
+ 			 <&cgu T23_CLK_TCU>;
+ 		clock-names = "rtc", "ext", "pclk", "tcu";
++
++		/*
++		 * System tick and early clocksource at 1.5 MHz. These timers
++		 * have 16 bits: at 24 MHz they end after 2.7 ms, shorter than
++		 * a tick at HZ=100, and udelay() is calibrated with that tick.
++		 */
++		assigned-clocks = <&tcu TCU_CLK_TIMER0>, <&tcu TCU_CLK_TIMER1>;
++		assigned-clock-rates = <1500000>, <1500000>;
+ 
+ 		interrupt-controller;
+ 		#interrupt-cells = <1>;

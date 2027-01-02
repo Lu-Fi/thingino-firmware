@@ -3,7 +3,8 @@ Subject: [PATCH] clk: ingenic: t31: add the T10
 
 The T10 is a T20 without the VPLL. The source selects of its dividers have
 one bit, 31, where the T20 has two, and its SSI divider has the control bits
-one higher than the T31. Start from the T20 table and correct these.
+one higher than the T31. The EL150 divider is the one of the encoder there.
+Start from the T20 table and correct these.
 
 The register layout is the one of drivers/clk/ingenic/t20-cgu.c in the 7.4
 tree (Alfonso Gamboa).
@@ -41,7 +42,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  	spin_unlock_irqrestore(&cgu->lock, flags);
  
  	return 0;
-@@ -808,6 +811,36 @@
+@@ -808,6 +811,37 @@
  	},
  };
  
@@ -70,6 +71,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	clocks[T31_CLK_SSIPLL].div.stop_bit = 27;
 +	memset(&clocks[T31_CLK_VPLL], 0, sizeof(*clocks));
 +	memset(&clocks[T31_CLK_LCD], 0, sizeof(*clocks));
++	memset(&clocks[T31_CLK_EL150], 0, sizeof(*clocks));
 +	memset(&clocks[T31_CLK_MIPI_CSI], 0, sizeof(*clocks));
 +	memset(&clocks[T31_CLK_RSA], 0, sizeof(*clocks));
 +	memset(&clocks[T31_CLK_RISCV], 0, sizeof(*clocks));
@@ -78,7 +80,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  static void __init t31_cgu_init(struct device_node *np)
  {
  	const struct ingenic_cgu_clk_info *clocks = t31_cgu_clocks;
-@@ -824,7 +857,8 @@
+@@ -824,7 +858,8 @@
  	 * T31 has two at 0x70/0x84), registered at T31_CLK_I2S_SPK.  The
  	 * T31_CLK_I2S_MIC slot stays empty on the T20.
  	 */
@@ -88,7 +90,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  		t20_clocks = kcalloc(T31_CLK_I2S_SPK + 1, sizeof(*t20_clocks),
  				     GFP_KERNEL);
  		if (!t20_clocks) {
-@@ -851,6 +885,11 @@
+@@ -851,6 +886,11 @@
  				     T31_CLK_VPLL, -1 },
  			.custom = { &t20_i2s_ops },
  		};

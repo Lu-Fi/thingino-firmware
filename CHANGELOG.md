@@ -20,6 +20,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   (same fixes as the kernel 3.10 patches 0097..0106 of the aperto branch; Lu-Fi/openimp#1947).
   Not run on a camera with kernel 7.3 yet.
 
+- wifi: `power_off_wlan_pins` in S36wireless now drives each WLAN power pin
+  to the inactive level of its last sequence step. Before, the loop split the
+  "pin state" list word by word, so every pin (and GPIO 0 and 1) was set to
+  1 and active-high modules were not powered off at boot or before a
+  reboot (Lu-Fi/openimp#2783). New host test
+  `package/wifi/tests/power-off-wlan-pins.sh`. wpa_supplicant 2.12 also gets
+  the upstream hostap fix "Do not stall after a connection failure with
+  multiple networks".
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the

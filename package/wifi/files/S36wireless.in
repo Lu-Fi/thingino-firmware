@@ -267,14 +267,14 @@ collect_wlan_sequence() {
 }
 
 power_off_wlan_pins() {
-	local pin state off
-	for entry in $wlan_pins_state; do
-		set -- $entry
+	local pin state
+	set -- $wlan_pins_state
+	while [ "$#" -ge 2 ]; do
 		pin="$1"
 		state="$2"
-		off=$((1 - state))
-		echo "Power off GPIO $pin (set $off)"
-		gpio set "$pin" "$off"
+		shift 2
+		echo "Power off GPIO $pin (set $((1 - state)))"
+		gpio set "$pin" "$((1 - state))"
 	done
 }
 

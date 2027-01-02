@@ -7,7 +7,7 @@
 TIMPS_SITE_METHOD = git
 TIMPS_SITE = https://github.com/Lu-Fi/timps
 TIMPS_VERSION = v1.15.0
-ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+ifneq ($(filter t10-7.3.11 t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
 TIMPS_VERSION = 74d7dfde6929f3554f515b78c4bc8fecf0fc6f85
 endif
 TIMPS_LICENSE = MIT

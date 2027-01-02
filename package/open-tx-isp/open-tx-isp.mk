@@ -10,8 +10,8 @@ OPEN_TX_ISP_SITE_METHOD = git
 # by the 0042-0044 patches in this directory.
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 OPEN_TX_ISP_SITE_BRANCH = next
-ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
-# The T20 is on a newer next, which has the 7.x port and the V4L2 sensor
+ifneq ($(filter t10-7.3.11 t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
+# The T10 and T20 are on a newer next, which has the 7.x port and the V4L2 sensor
 # bridge: no T20 delta here. The patches of this pin are in the directory of
 # its name; buildroot then leaves the ones in this directory alone.
 OPEN_TX_ISP_VERSION = 5ee2a2528506ea9e65f3b51a0f09999e70fb2bf2
@@ -54,8 +54,9 @@ OPEN_TX_ISP_LICENSE = GPL-3.0
 # sensors from sensor-src/<soc>/. 3.10/4.4 keep using the SDK sensor module.
 ifneq ($(filter 5.15.170 7.3.11,$(KERNEL_VERSION)),)
 OPEN_TX_ISP_DEPENDENCIES = linux
-ifeq ($(SOC_FAMILY),t20)
-OPEN_TX_ISP_MODULE_SUBDIRS = driver/t20
+ifneq ($(filter t10 t20,$(SOC_FAMILY)),)
+# sensors through the mainline V4L2 drivers
+OPEN_TX_ISP_MODULE_SUBDIRS = driver/$(SOC_FAMILY)
 else ifeq ($(SOC_FAMILY),t41)
 # T41 carries its sensors through the recovered driver; there is no
 # sensor-src/t41 tree.
@@ -171,7 +172,7 @@ endif
 # driver this camera uses; CONFIG_VIDEO_<MODEL> matches the driver symbol.
 ifeq ($(KERNEL_VERSION),7.3.11)
 OPEN_TX_ISP_MAINLINE_SENSORS = sc1a4t sc2336 gc2053 gc4653 imx307 gc2083 \
-	gc4023 gc8613 imx327 jxf23 jxf37 jxq03 jxq03p os03b10 sc223a sc231hai \
+	gc4023 gc8613 imx327 jxf23 jxf37 jxh42 jxq03 jxq03p os03b10 sc223a sc231hai \
 	sc2332 sc2336p sc301iot sc3235 sc3335 sc3336 sc3338 sc401ai sc4236 \
 	sc4336 sc4336p sc5235 sc5336
 ifneq ($(SENSOR_1_MODEL),)

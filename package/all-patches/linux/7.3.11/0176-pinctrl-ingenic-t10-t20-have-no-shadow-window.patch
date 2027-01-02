@@ -1,0 +1,137 @@
+From: Alfonso Gamboa <gtxent@gmail.com>
+Subject: [PATCH] pinctrl: ingenic: the T10 and T20 have no shadow window
+
+The T20 runs as an ID_T31 here, so its pins are set up through the PZ
+shadow window of the X1000 family, 0x700 above the block. The vendor
+kernel and the 7.4 tree write the bank registers directly. The pull
+registers of the T31 are not there either: at a bank stride of 0x100 they
+are those of the next bank. The T20 has one pull disable register, 0x60.
+
+Give the T10 and T20 their own version below ID_X1000. The T31 pin tables
+stay, the groups in use are the same.
+
+[Lu-Fi: from c6a5f4b139b4 and 004710077e30 of thingino-linux ingenic-7.4,
+ without their pin tables]
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/pinctrl/pinctrl-ingenic.c
++++ b/drivers/pinctrl/pinctrl-ingenic.c
+@@ -56,6 +56,7 @@
+ #define JZ4770_GPIO_PAT0			0x40
+ #define JZ4770_GPIO_FLAG			0x50
+ #define JZ4770_GPIO_PEN				0x70
++#define T20_GPIO_PEN				0x60
+ 
+ /* The T41 has a separate pull-up and pull-down bit per pin */
+ #define T41_GPIO_PU				0x110
+@@ -112,6 +113,8 @@
+ 	ID_JZ4770,
+ 	ID_JZ4775,
+ 	ID_JZ4780,
++	ID_T10,
++	ID_T20,
+ 	ID_T41,
+ 	ID_X1000,
+ 	ID_X1500,
+@@ -165,6 +168,8 @@
+ 	IS_ENABLED(CONFIG_MACH_JZ4770) << ID_JZ4770 |
+ 	IS_ENABLED(CONFIG_MACH_JZ4775) << ID_JZ4775 |
+ 	IS_ENABLED(CONFIG_MACH_JZ4780) << ID_JZ4780 |
++	IS_ENABLED(CONFIG_MACH_T10) << ID_T10 |
++	IS_ENABLED(CONFIG_MACH_T20) << ID_T20 |
+ 	IS_ENABLED(CONFIG_MACH_X1000) << ID_X1000 |
+ 	IS_ENABLED(CONFIG_MACH_X1500) << ID_X1500 |
+ 	IS_ENABLED(CONFIG_MACH_X1600) << ID_X1600 |
+@@ -187,6 +192,13 @@
+ 		 || jzpc->info->version >= version);
+ }
+ 
++/* The T10's and T20's pull disable register sits below the JZ4770 family's */
++static inline unsigned int ingenic_pen_reg(const struct ingenic_pinctrl *jzpc)
++{
++	return jzpc->info->version == ID_T10 || jzpc->info->version == ID_T20 ?
++		T20_GPIO_PEN : JZ4770_GPIO_PEN;
++}
++
+ static const u32 jz4730_pull_ups[4] = {
+ 	0x3fa3320f, 0xf200ffff, 0xffffffff, 0xffffffff,
+ };
+@@ -2983,17 +2995,38 @@
+ 	.access_table = &t31_access_table,
+ };
+ 
+-/* T20 shares the T31 pin tables but packs the banks 0x100 apart. */
++/* not selectable */
++static const u32 t20_pull_downs[3] = {
++	0x00000000, 0x00000000, 0x00000000,
++};
++
++/*
++ * The T10 and T20 share the T31 pin tables, but pack the banks 0x100 apart and
++ * have no shadow window: a pin is set up in the registers of its bank.
++ */
+ static const struct ingenic_chip_info t20_chip_info = {
+ 	.num_chips = 3,
+ 	.reg_offset = 0x100,
+-	.version = ID_T31,
++	.version = ID_T20,
+ 	.groups = t31_groups,
+ 	.num_groups = ARRAY_SIZE(t31_groups),
+ 	.functions = t31_functions,
+ 	.num_functions = ARRAY_SIZE(t31_functions),
+ 	.pull_ups = t31_pull_ups,
+-	.pull_downs = t31_pull_downs,
++	.pull_downs = t20_pull_downs,
++	.access_table = &t31_access_table,
++};
++
++static const struct ingenic_chip_info t10_chip_info = {
++	.num_chips = 3,
++	.reg_offset = 0x100,
++	.version = ID_T10,
++	.groups = t31_groups,
++	.num_groups = ARRAY_SIZE(t31_groups),
++	.functions = t31_functions,
++	.num_functions = ARRAY_SIZE(t31_functions),
++	.pull_ups = t31_pull_ups,
++	.pull_downs = t20_pull_downs,
+ 	.access_table = &t31_access_table,
+ };
+ 
+@@ -4496,7 +4529,7 @@
+ 		if (is_soc_or_above(jzpc, ID_X1600))
+ 			pull = ingenic_get_pin_config(jzpc, pin, X1600_GPIO_PU);
+ 		else if (is_soc_or_above(jzpc, ID_JZ4770))
+-			pull = !ingenic_get_pin_config(jzpc, pin, JZ4770_GPIO_PEN);
++			pull = !ingenic_get_pin_config(jzpc, pin, ingenic_pen_reg(jzpc));
+ 		else if (is_soc_or_above(jzpc, ID_JZ4740))
+ 			pull = !ingenic_get_pin_config(jzpc, pin, JZ4740_GPIO_PULL_DIS);
+ 		else
+@@ -4600,7 +4633,7 @@
+ 	} else if (is_soc_or_above(jzpc, ID_X1600)) {
+ 		ingenic_config_pin(jzpc, pin, X1600_GPIO_PU, bias);
+ 	} else if (is_soc_or_above(jzpc, ID_JZ4770)) {
+-		ingenic_config_pin(jzpc, pin, JZ4770_GPIO_PEN, !bias);
++		ingenic_config_pin(jzpc, pin, ingenic_pen_reg(jzpc), !bias);
+ 	} else if (is_soc_or_above(jzpc, ID_JZ4740)) {
+ 		ingenic_config_pin(jzpc, pin, JZ4740_GPIO_PULL_DIS, !bias);
+ 	} else {
+@@ -4792,6 +4825,7 @@
+ 	{ .compatible = "ingenic,jz4780-gpio" },
+ 	{ .compatible = "ingenic,t31-gpio" },
+ 	{ .compatible = "ingenic,t41-gpio" },
++	{ .compatible = "ingenic,t10-gpio" },
+ 	{ .compatible = "ingenic,t20-gpio" },
+ 	{ .compatible = "ingenic,x1000-gpio" },
+ 	{ .compatible = "ingenic,x1600-gpio" },
+@@ -5052,6 +5086,10 @@
+ 		.data = IF_ENABLED(CONFIG_MACH_T31, &t31_chip_info)
+ 	},
+ 	{
++		.compatible = "ingenic,t10-pinctrl",
++		.data = IF_ENABLED(CONFIG_MACH_T10, &t10_chip_info)
++	},
++	{
+ 		.compatible = "ingenic,t20-pinctrl",
+ 		.data = IF_ENABLED(CONFIG_MACH_T20, &t20_chip_info)
+ 	},

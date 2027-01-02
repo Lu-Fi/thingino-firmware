@@ -14,7 +14,7 @@ ifneq ($(filter t20-7.3.11,$(SOC_FAMILY)-$(KERNEL_VERSION)),)
 # The T20 is on a newer next, which has the 7.x port and the V4L2 sensor
 # bridge: no T20 delta here. The patches of this pin are in the directory of
 # its name; buildroot then leaves the ones in this directory alone.
-OPEN_TX_ISP_VERSION = 91810dc45143b192e207602db20b8cdd73d61205
+OPEN_TX_ISP_VERSION = 5ee2a2528506ea9e65f3b51a0f09999e70fb2bf2
 # The 7.x port builds against the SDK's 7.x tree, which the submodule of the
 # pin does not have yet. The branch has the set_fmt fix for 7.3.
 OPEN_TX_ISP_SDK7_VERSION = 3d1d0ed644bca79201f1f627656c702116d3b278
